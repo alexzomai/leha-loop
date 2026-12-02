@@ -1,0 +1,103 @@
+//! leha-loop: the feature boss's tools for a git project run through the Herdr app.
+mod cmds;
+mod config;
+mod help;
+mod layout;
+mod roles;
+mod state;
+mod tasks;
+mod util;
+
+const HELP: &str = "leha-loop — feature boss tools (run inside the project's git repository)
+
+Team
+  status                                  config, terminals, branches, tasks, features, worktrees
+  team-up                                 start the merger and the dev server (safe to rerun)
+  restart-dev                             restart the dev server in place
+  watch [minutes] | --once                watchdog: exits on a problem it has not reported yet
+  babysit <terminal> [lines]              wait for an agent's turn; exit 2 when it is blocked
+  send <terminal> <text>                  message an agent so babysit waits for the reply
+
+Work
+  feature add|check|merge <feature>       a feature's integration branch; its slices merge into it
+  feature list | cleanup [--abandon] <feature>
+  task add|start|list|show|schedule|report|accept|recover|resume|adopt|scope|cancel|deliver|features
+  mkworker <branch> <name> <task-file>    direct launch, registered with whole-repository ownership
+
+Review and merge
+  review-ok [--force] <branch> [note]     Boss: allow one review of the branch's current HEAD
+  review [branch]                         worker: start a fresh reviewer beside itself
+  wait-review [branch]                    worker: wait for the verdict
+  verdict <branch>                        APPROVED (0) / STALE (3) / CHANGES (4) / NONE (5)
+  merge <branch>                          hand an approved branch to the merger
+  cleanup-worker [--abandon] <branch> <name>
+
+Other
+  layout show|find-tab|add-tab|add-space|rm-folder|swap|add-right
+  roles [name]                            list the built-in role templates, or print one
+
+`leha-loop <command> --help` explains one command: arguments, who runs it, exit codes.
+Errors go to stderr as `leha-loop: <what is wrong and what to do>`; exit code 1 unless the command's help says otherwise, 2 for an unknown command.
+Config: ~/.config/leha-loop/<repo-folder>.env (see config.example.env). Details: SKILL.md, TASKS.md.";
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let Some(cmd) = args.first().map(|s| s.as_str()) else {
+        println!("{HELP}");
+        return;
+    };
+    let rest = &args[1..];
+    if rest.iter().any(|a| a == "--help" || a == "-h") {
+        return match help::of(cmd) {
+            Some(text) => println!("{text}"),
+            None => {
+                eprintln!("leha-loop: unknown command: {cmd} (leha-loop help lists them)");
+                std::process::exit(2);
+            }
+        };
+    }
+    match cmd {
+        "help" | "-h" | "--help" => return println!("{HELP}"),
+        "version" | "-V" | "--version" => return println!("leha-loop {}", env!("CARGO_PKG_VERSION")),
+        "roles" => {
+            match rest.first() {
+                None => roles::names().iter().for_each(|n| println!("{n}")),
+                Some(n) => match roles::built_in(n) {
+                    Some(t) => print!("{t}"),
+                    None => {
+                        eprintln!("leha-loop: no role template {n}");
+                        std::process::exit(1);
+                    }
+                },
+            }
+            return;
+        }
+        _ => {}
+    }
+    let result = config::load().and_then(|ctx| match cmd {
+        "status" => cmds::status_cmd(&ctx, rest),
+        "team-up" => cmds::team_up(&ctx, rest),
+        "restart-dev" => cmds::restart_dev(&ctx, rest),
+        "watch" => cmds::watch(&ctx, rest),
+        "babysit" => cmds::babysit(&ctx, rest),
+        "send" => cmds::send(&ctx, rest),
+        "feature" => cmds::feature(&ctx, rest),
+        "task" => tasks::main(&ctx, rest),
+        "mkworker" => cmds::mkworker_cmd(&ctx, rest),
+        "review-ok" => cmds::review_ok(&ctx, rest),
+        "review" => cmds::review(&ctx, rest),
+        "wait-review" => cmds::wait_review(&ctx, rest),
+        "verdict" => cmds::verdict_cmd(&ctx, rest),
+        "merge" => cmds::merge(&ctx, rest),
+        "cleanup-worker" => cmds::cleanup_worker(&ctx, rest),
+        "layout" => layout::main(&ctx, rest),
+        _ => Err(util::Fail { code: 2, msg: format!("unknown command: {cmd} (leha-loop help lists them)") }),
+    });
+    match result {
+        Ok(code) => std::process::exit(code),
+        Err(e) => {
+            eprintln!("leha-loop: {}", e.msg);
+            std::process::exit(e.code);
+        }
+    }
+}

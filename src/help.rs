@@ -1,0 +1,110 @@
+//! Per-command help. Agents read this instead of the source, so every entry says who runs the
+//! command, what it changes and what its exit codes mean.
+
+pub fn of(cmd: &str) -> Option<&'static str> {
+    Some(match cmd {
+        "status" => "leha-loop status
+Boss. Read-only summary: config, project terminals, branches in work with their verdicts, durable tasks,
+features and slices, worktrees, branches not merged into BASE, OpenSpec changes, unpushed commits.
+Use it after a restart or context compaction instead of relying on memory.",
+        "team-up" => "leha-loop team-up
+Boss. Starts the merger (MERGE_TAB tab) and the dev server (DEV_TAB tab) in the Boss's app space.
+Live terminals are left alone, so it is safe to rerun; a recreated one takes the old one's place.",
+        "restart-dev" => "leha-loop restart-dev
+Boss. Restarts the DEV_CMD dev server in the same place in the layout (after a merge into BASE).",
+        "watch" => "leha-loop watch [minutes]
+leha-loop watch --once
+Boss. Watchdog. Run it in the background; it checks the project every N minutes (10) and exits 0 with a
+report only when it finds a problem it has not reported yet. Handle it, then start watch again.
+--once prints every current problem now (\"all fine\" if none).
+Problems: an agent gone, blocked or in error; a verdict the worker has not picked up; a worker idle
+10+ minutes; a merge that did not finish; an agent \"working\" with an unchanged screen for 3 checks.",
+        "babysit" => "leha-loop babysit <terminal> [lines]
+Boss. Waits until the agent's turn ends, then prints the tail of its screen (40 lines by default).
+Resumes the agent after a dropped API connection and waits out usage limits.
+Exit codes: 0 the turn ended; 2 the agent is BLOCKED on a permission or question (read the screen,
+approve only what is clearly inside the task, otherwise ask the user); 1 gave up (gone, too many retries).",
+        "send" => "leha-loop send <terminal> <text>
+Boss. Sends a message to an agent and records it so `babysit` waits for the reply turn.
+Refuses when the terminal is not live or is working right now.",
+        "feature" => "leha-loop feature add <feature>
+leha-loop feature list
+leha-loop feature check <feature>
+leha-loop feature merge <feature>
+leha-loop feature cleanup [--abandon] <feature>
+Boss. A feature too big for one review is built as small slices on an integration branch.
+  add      branch <feature> from BASE in its own worktree (COPY and WT_SETUP applied). No agent works there:
+           slices (`task add --into <feature>`) fork from it and the merger merges them back into it.
+  list     JSON: every feature, its slices with state and size, and READY / NOT READY with the reason.
+  check    prints `READY — …` (exit 0) or `NOT READY — <reason>` (exit 1). Ready means: at least one merged
+           slice, none unfinished, clean integration worktree.
+  merge    sends a READY feature to the merger: <feature> -> BASE. No second review of the whole diff.
+  cleanup  removes the integration worktree and branch. Needs the feature merged into BASE and its slices
+           cleaned up; --abandon drops an unmerged feature and is only for when the user agreed.",
+        "task" => "leha-loop task add --branch B --name TERMINAL --brief FILE --owns PATH... [--into FEATURE] [--depends-on ID...] [--owner T]
+leha-loop task start <ID> | schedule | list | show <ID> | features
+leha-loop task report <ID> --state <state> --file <report.md>
+leha-loop task accept <ID>
+leha-loop task recover [--apply] | resume <ID> | adopt <branch> --owns PATH... [--brief FILE]
+leha-loop task scope <ID> --owns PATH... | cancel <ID> | deliver [--retry-uncertain]
+Durable task registry. Output is JSON. <ID> is T0001…, or a branch name (its newest task).
+  add       Boss. Records a task; nothing starts. --owns are literal repo-relative paths (`.` = whole repo).
+            --into makes it a slice of an open feature: forked from and merged into that branch.
+  start     Boss. Queues the task and dispatches what can run: dependencies accepted, a free slot
+            (MAX_PARALLEL_WORKERS), no ownership overlap with an active task. `schedule` dispatches the queue.
+  report    Worker, from its own terminal. States: progress, ready_for_review, question, blocked, failed,
+            approved, changes_requested. ready/approved need a clean checkout and changes only inside --owns;
+            approved also needs an APPROVED verdict for HEAD. Saves the report, notifies the Boss, returns the size.
+  accept    Boss, after the merger said MERGED. Verifies the approved SHA is really in the task's base,
+            marks it merged and starts queued tasks that depended on it.
+  recover   Boss. Read-only plan against live terminals; --apply reconciles metadata, launches nothing.
+  resume    Boss. A new worker in a lost task's existing checkout; never when a worker is still live.
+  adopt     Boss. Registers a worker started before durable tasks, without touching it.
+  cancel    Boss. Metadata only; refuses while the worker or its reviewer is live.
+See TASKS.md for the full contract.",
+        "mkworker" => "leha-loop mkworker <branch> <terminal-name> <task-file>
+Boss. Direct launch of one worker: worktree from BASE, COPY, WT_SETUP, a free port, the worker in its own
+app space as a native child of the Boss. Registers a task owning the whole repository; if a slot or
+ownership is taken, the task is queued instead and the command fails with its ID.
+Prefer `task add` + `task start`: explicit ownership, dependencies and slices.",
+        "review-ok" => "leha-loop review-ok [--force] <branch> [note for the worker]
+Boss. Allows one review of the branch's current HEAD and tells the worker to start it.
+Exit code 3: this would exceed MAX_REVIEW_ROUNDS. Tell the user what keeps failing; --force only after they agree.",
+        "review" => "leha-loop review [branch]
+Worker, in its own worktree (the branch defaults to the worktree's). Starts a new Codex reviewer in a pane
+to the right, as a native child of the worker, replacing the previous reviewer of the branch.
+Only for the exact HEAD the Boss allowed with review-ok, and once per allowance.
+Report: <reviews>/review-<branch>.md. Next: `leha-loop wait-review` in the background.",
+        "wait-review" => "leha-loop wait-review [branch]
+Worker, in the background after `review`. Waits for the report's verdict line for the reviewed HEAD
+(not for the reviewer's status), up to 90 minutes.
+Exit codes: 0 verdict written (prints it and the report path); 2 the reviewer is blocked (prints its
+screen); 1 the reviewer died, stopped without a verdict, or timed out. On 1 or 2 report to the Boss.",
+        "verdict" => "leha-loop verdict <branch>
+Anyone. May this branch be merged right now? Prints one line. The base is the branch's own target:
+BASE, or its feature branch for a slice.
+Exit codes: 0 APPROVED for the current HEAD; 3 STALE (the base changed the same files since the branch
+forked: the worker merges the base in, then a new review); 4 CHANGES requested; 5 NONE (no report for
+the current HEAD); 1 no such branch.",
+        "merge" => "leha-loop merge <branch>
+Boss. Hands an approved branch to the merger with a fresh merger context. Refuses unless `verdict` is
+APPROVED for the current HEAD and the merger is live and idle. A slice is merged into its feature branch
+in that feature's integration worktree. Then `leha-loop babysit <merger>`: the reply is
+`MERGED <hash>` or `NOT MERGED — <reason>`. After MERGED: `task accept`, then `cleanup-worker`.",
+        "cleanup-worker" => "leha-loop cleanup-worker [--abandon] <branch> <terminal-name>
+Boss. Removes a worker: its dev server, terminal, reviewer, app space, worktree and branch. Every check
+runs before anything is deleted: merged into its base, clean worktree, task accepted, no new variables in
+its .env files. --abandon throws unmerged work away and is only for when the user agreed.",
+        "layout" => "leha-loop layout show
+leha-loop layout find-tab SPACE NAME | add-tab SPACE NAME SPEC | add-space FOLDER TAB SPEC
+leha-loop layout rm-folder PATH | swap OLD NEW | add-right OLD NEW
+Reads and edits the Herdr app layout document, backing it up before every write (last 20 kept).
+SPEC: terminals in a row separated by commas, rows by '/', e.g. \"t33,t32/t10\". The other commands
+call this themselves; use it directly only to repair a layout.",
+        "roles" => "leha-loop roles [name]
+Lists the built-in role templates, or prints one. To change a role for every project, save an edited
+copy under the same name in ~/.config/leha-loop/roles/ (or $LEHA_LOOP_ROLES). For one project, use
+its ~/.config/leha-loop/<project>.notes.md instead.",
+        _ => return None,
+    })
+}

@@ -21,7 +21,7 @@
   <a href="#install">Install</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#configuration">Configuration</a> ·
-  <a href="#scripts">Scripts</a> ·
+  <a href="#commands">Commands</a> ·
   <a href="#faq">FAQ</a> ·
   <a href="SKILL.md">Full playbook</a>
 </p>
@@ -38,19 +38,20 @@ One agent in one checkout is a bottleneck: it works on one thing at a time, revi
 - **Reviewers** are a different model (Codex), started fresh for every round, so they have no stake in the code.
 - **The merger** is the only agent that touches the main branch.
 
-Every handoff is checked by a script, not by trust: a review only runs for the exact commit the boss allowed, and a merge only happens when the verdict matches the branch's current HEAD.
+Every handoff is checked by the tool, not by trust: a review only runs for the exact commit the boss allowed, and a merge only happens when the verdict matches the branch's current HEAD.
 
 ## Features
 
 - **Durable task registry and queue.** Stable IDs, copied briefs, explicit file ownership, dependencies and a parallel limit. Dependencies release only after reviewed work is actually merged and accepted by the Boss. One worker report command saves evidence and notifies the recorded owner; recovery is inspection-first and never duplicates live workers. See [TASKS.md](TASKS.md) for the CLI and migration contract.
 
-- **Parallel workers.** `mkworker.sh` creates a worktree, copies gitignored files (`node_modules`, `.env.local`), runs setup, assigns a free port and opens the worker in its own Herdr space.
+- **Small slices, not one big branch.** A feature gets an integration branch (`leha-loop feature add`) and is built as small slices (`leha-loop task add --into`), each with its own worker, review and merge. Independent slices run in parallel; the feature reaches `BASE` once, when every slice is in. A branch that outgrows `MAX_SLICE_LINES` is flagged to the boss.
+- **Parallel workers.** `leha-loop mkworker` creates a worktree, copies gitignored files (`node_modules`, `.env.local`), runs setup, assigns a free port and opens the worker in its own Herdr space.
 - **Cross-model review.** Each review gets a new Codex reviewer in a pane beside the worker. The worker reads the verdict and fixes findings itself.
-- **Commit-pinned verdicts.** `verdict.sh` returns `APPROVED`, `STALE` (the base changed the same files) or `NONE`, and `merge.sh` refuses anything but `APPROVED` for the current HEAD.
+- **Commit-pinned verdicts.** `leha-loop verdict` returns `APPROVED`, `STALE` (the base changed the same files) or `NONE`, and `leha-loop merge` refuses anything but `APPROVED` for the current HEAD.
 - **Bounded review loops.** After `MAX_REVIEW_ROUNDS` the boss stops and asks you instead of looping forever.
-- **Self-healing babysitting.** `babysit-hc.sh` waits for an agent's turn to end, resumes dropped API connections, waits out usage limits and flags agents blocked on a prompt.
-- **Safe cleanup.** `cleanup-worker.sh` runs every check before deleting anything and refuses unmerged branches or dirty worktrees.
-- **Survives restarts.** Branch state (worker, port, reviewer, reviewed SHA, round, phase) lives in `state.json`; `status.sh` rebuilds the picture after a crash or context compaction.
+- **Self-healing babysitting.** `babysit` waits for an agent's turn to end, resumes dropped API connections, waits out usage limits and flags agents blocked on a prompt.
+- **Safe cleanup.** `leha-loop cleanup-worker` runs every check before deleting anything and refuses unmerged branches or dirty worktrees.
+- **Survives restarts.** Branch state (worker, port, reviewer, reviewed SHA, round, phase) lives in `state.json`; `leha-loop status` rebuilds the picture after a crash or context compaction.
 - **OpenSpec-native.** One change per worker, reviewers run `openspec validate --strict`, and merged but unarchived changes become your "to check" list.
 - **You keep the keys.** Push, archive and anything destructive happen only on your explicit command.
 
@@ -75,7 +76,10 @@ With [OpenSpec](https://github.com/Fission-AI/OpenSpec), branch = worktree = cha
 
 ```sh
 git clone https://github.com/alexzomai/leha-loop ~/.claude/skills/leha-loop
+cargo install --path ~/.claude/skills/leha-loop   # builds the `leha-loop` binary into ~/.cargo/bin
 ```
+
+The clone gives Claude Code the boss playbook (`SKILL.md`); the binary is the one tool every agent on the team calls. After `git pull`, run `cargo install` again.
 
 ### Requirements
 
@@ -84,17 +88,18 @@ git clone https://github.com/alexzomai/leha-loop ~/.claude/skills/leha-loop
 | [Herdr](https://herdr.app) with `hc` (herdr-core) | terminals, panes, spaces |
 | [`claude`](https://docs.anthropic.com/en/docs/claude-code) | boss, workers, merger |
 | [`codex`](https://github.com/openai/codex) | reviewers |
-| `git`, `jq`, Python 3 | worktrees, state, layout |
+| `git`, `bash` | worktrees; the per-project config is a bash file |
+| Rust toolchain (`cargo`) | building `leha-loop` once |
 | `lsof` *(optional)* | stopping a worker's dev server on cleanup |
 | [`openspec`](https://github.com/Fission-AI/OpenSpec) *(optional)* | specs and the "to check" list |
 
-Runs on macOS (the system bash 3.2 is enough) and Linux. Without `lsof`, cleanup warns about a port still in use instead of stopping the process.
+Runs on macOS (the system bash 3.2 is enough) and Linux. `jq` and Python are no longer needed at run time; Python 3 is used only by the end-to-end tests. Without `lsof`, cleanup warns about a port still in use instead of stopping the process.
 
 ## Quick start
 
 1. Open the project folder in a Claude Code session inside the Herdr app.
 2. Say **"you are the feature boss"** or run `/leha-loop`.
-3. The boss runs `status.sh`, writes `~/.config/leha-loop/<project>.env` from [`config.example.env`](config.example.env) (asking only what it can't find in your repo), offers to set up OpenSpec, and starts the merger and dev server with `team-up.sh`.
+3. The boss runs `leha-loop status`, writes `~/.config/leha-loop/<project>.env` from [`config.example.env`](config.example.env) (asking only what it can't find in your repo), offers to set up OpenSpec, and starts the merger and dev server with `leha-loop team-up`.
 4. Ask for a feature:
 
    > Add CSV export to the reports page.
@@ -114,6 +119,7 @@ Each project has one config at `~/.config/leha-loop/<repo-folder>.env`. It is ba
 | `MERGER_CMD` | same shape | how the merger starts |
 | `REVIEWER_CMD` / `REVIEWER_MODEL` | `(codex …)` / `latest-sol` | how reviewers start |
 | `MAX_REVIEW_ROUNDS` | `3` | rounds before the boss asks you |
+| `MAX_SLICE_LINES` | `400` | changed lines per branch before the boss is warned to split it |
 | `MAX_PARALLEL_WORKERS` | `3` | unfinished task slots; ownership conflicts also serialize |
 | `FB_TASK_HOME` | `~/.local/share/leha-loop/<project>` | durable registry, copied briefs, reports and delivery receipts |
 | `DEV_CMD` / `DEV_PORT` / `DEV_URL` | `(npm run dev -- -p 3000)` | main dev server |
@@ -122,35 +128,36 @@ Each project has one config at `~/.config/leha-loop/<repo-folder>.env`. It is ba
 
 See [`config.example.env`](config.example.env) for every option, including proxy setup.
 
-Rules for every agent in one project go in `~/.config/leha-loop/<project>.notes.md`. Rules for every project live in [`roles/`](roles).
+Rules for every agent in one project go in `~/.config/leha-loop/<project>.notes.md`. Rules for every project are the role templates in [`roles/`](roles), compiled into the binary; a copy in `~/.config/leha-loop/roles/` overrides one.
 
-## Scripts
+## Commands
 
-All scripts live in `scripts/` and find the project from the current git folder.
+One binary, `leha-loop`, written in Rust. It finds the project from the current git folder. `leha-loop help` lists the commands and `leha-loop <command> --help` explains one: arguments, who runs it, exit codes. The agents on the team read that help themselves.
 
-| Script | Who runs it | What it does |
+| Command | Who runs it | What it does |
 | --- | --- | --- |
-| `status.sh` | boss | config, terminals, branches in work, worktrees, unmerged branches, OpenSpec changes |
-| `team-up.sh` | boss | starts the merger and dev server; safe to rerun |
-| `task.sh add/start/list/show/schedule` | boss | durable task planning, ownership, dependencies and dispatch |
-| `task.sh report <ID> --state <state> --file <report>` | worker | persist evidence and notify the actual coordinator, idempotently |
-| `task.sh accept <ID>` | boss | verify reviewed SHA is merged, accept and release queued dependencies |
-| `task.sh recover [--apply]` / `resume <ID>` | boss | inspect/reconcile metadata; explicitly resume only a lost worker in its existing checkout |
-| `mkworker.sh <branch> <name> <task>` | boss | legacy direct launch, now registered with conservative whole-repo ownership |
-| `babysit-hc.sh <name>` | boss | waits for an agent's turn, recovers from drops, detects blocks |
-| `send.sh <name> <text>` | boss | messages an agent so babysit waits for the reply |
-| `review-ok.sh <branch>` | boss | allows a review of exactly the current HEAD |
-| `review.sh` | worker | starts a fresh Codex reviewer beside itself |
-| `verdict.sh <branch>` | boss | `APPROVED` / `STALE` / `NONE` for the current HEAD |
-| `merge.sh <branch>` | boss | hands an approved branch to the merger |
-| `restart-dev.sh` | boss | restarts the dev server in place |
-| `cleanup-worker.sh <branch> <name>` | boss | removes worker, reviewer, space, worktree and branch |
-| `layout.py` | scripts | reads and edits the Herdr app layout, with backups |
+| `leha-loop status` | boss | config, terminals, branches in work, worktrees, unmerged branches, OpenSpec changes |
+| `leha-loop team-up` | boss | starts the merger and dev server; safe to rerun |
+| `leha-loop task add/start/list/show/schedule` | boss | durable task planning, ownership, dependencies and dispatch |
+| `leha-loop feature add/list/check/merge/cleanup` | boss | a feature's integration branch: create it, see its slices, merge it into `BASE`, remove it |
+| `leha-loop task report <ID> --state <state> --file <report>` | worker | persist evidence and notify the actual coordinator, idempotently |
+| `leha-loop task accept <ID>` | boss | verify reviewed SHA is merged, accept and release queued dependencies |
+| `leha-loop task recover [--apply]` / `resume <ID>` | boss | inspect/reconcile metadata; explicitly resume only a lost worker in its existing checkout |
+| `leha-loop mkworker <branch> <name> <task>` | boss | direct launch, registered with conservative whole-repo ownership |
+| `leha-loop babysit <name>` | boss | waits for an agent's turn, recovers from drops, detects blocks |
+| `leha-loop send <name> <text>` | boss | messages an agent so babysit waits for the reply |
+| `leha-loop review-ok <branch>` | boss | allows a review of exactly the current HEAD |
+| `leha-loop review` | worker | starts a fresh Codex reviewer beside itself |
+| `leha-loop verdict <branch>` | boss | `APPROVED` / `STALE` / `NONE` for the current HEAD |
+| `leha-loop merge <branch>` | boss | hands an approved branch to the merger |
+| `leha-loop restart-dev` | boss | restarts the dev server in place |
+| `leha-loop cleanup-worker <branch> <name>` | boss | removes worker, reviewer, space, worktree and branch |
+| `leha-loop layout` | the tool itself | reads and edits the Herdr app layout, with backups |
 
 ## Guardrails
 
 - The boss never writes product code, switches the main checkout or merges.
-- Agents never start other agents, except a worker starting its own reviewer after `review-ok.sh`.
+- Agents never start other agents, except a worker starting its own reviewer after `leha-loop review-ok`.
 - Secrets (`.env*`, keys) are never printed, committed or retold.
 - Other people's terminals, processes, ports and spaces are left alone.
 - Push, OpenSpec archiving, deleting data and touching external systems need your explicit command.
@@ -164,6 +171,12 @@ A different model catches different mistakes, and a fresh reviewer per round has
 </details>
 
 <details>
+<summary><b>Why is a feature split into slices?</b></summary>
+
+A big branch gets a big review: findings pile up, each fix uncovers more, and it is unclear which part is at fault. Slices of a few hundred lines are reviewed against their own brief, so a problem is tied to one small branch, and independent slices are built at the same time. Slices merge into the feature's integration branch, so `BASE` never holds a half-built feature.
+</details>
+
+<details>
 <summary><b>Do I need OpenSpec?</b></summary>
 
 No. Without it, workers use plain branches and reviewers check the diff and run the project's tests, linter and build without a spec. The boss offers OpenSpec once and remembers if you decline.
@@ -172,7 +185,7 @@ No. Without it, workers use plain branches and reviewers check the diff and run 
 <details>
 <summary><b>What happens if the session crashes or the context is compacted?</b></summary>
 
-Nothing is lost. Run `status.sh`: branch phases, ports, reviewers and reviewed SHAs are in `~/.cache/leha-loop/<project>/state.json`. A crashed merger or dev server is recreated by `team-up.sh` in its old place in the layout.
+Nothing is lost. Run `leha-loop status`: branch phases, ports, reviewers and reviewed SHAs are in `~/.cache/leha-loop/<project>/state.json`. A crashed merger or dev server is recreated by `leha-loop team-up` in its old place in the layout.
 </details>
 
 <details>
@@ -192,9 +205,12 @@ Not supported. macOS and Linux only.
 ```text
 leha-loop/
 ├── SKILL.md              # the boss playbook Claude Code loads
+├── TASKS.md              # the durable task and feature contract
+├── AGENTS.md             # for agents changing this repository: build, tests, code map
 ├── config.example.env    # per-project config template
-├── roles/                # rule templates: worker, reviewer, review task, merger
-└── scripts/              # status, team-up, mkworker, review, verdict, merge, cleanup, …
+├── roles/                # rule templates compiled into the binary
+├── src/                  # the `leha-loop` CLI (Rust)
+└── tests/test_cli.py     # end-to-end tests of the built binary against a fake hc
 ```
 
 Working files (tasks, `state.json`, review reports, setup logs, layout backups) go to `~/.cache/leha-loop/<project>/`.

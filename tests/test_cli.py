@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Real temporary Git worktrees and fake Core. Never launches agents or touches user projects."""
+"""Black-box tests of the leha-loop binary: real temporary Git worktrees and a fake hc (Core).
+Never launches agents or touches user projects. Build first: cargo build && python3 tests/test_cli.py"""
 import concurrent.futures
 import json
 import os
@@ -10,7 +11,8 @@ import sys
 import tempfile
 import unittest
 
-SOURCE=Path(__file__).resolve().parent
+ROOT=Path(__file__).resolve().parent.parent
+BIN=os.environ.get('LEHA_LOOP_BIN',str(ROOT/'target/debug/leha-loop'))
 HC=r'''#!/usr/bin/env python3
 import fcntl,json,os,sys
 from pathlib import Path
@@ -30,7 +32,7 @@ with open(root/'hc.lock','a') as lock:
   address='t'+str(len(db)+1); labels={}
   for i,a in enumerate(args):
    if a=='--label':k,v=args[i+1].split('=',1);labels[k]=v
-  db[address]={'address':address,'name':args[args.index('--name')+1],'parent':args[args.index('--parent')+1],
+  db[address]={'address':address,'name':args[args.index('--name')+1],'parent':args[args.index('--parent')+1] if '--parent' in args else None,
    'cwd':args[args.index('--cwd')+1],'state':'live','labels':labels,'status':{'state':'working','app':'claude-code'}}
   (root/'hc.json').write_text(json.dumps(db))
   print('{}' if os.environ.get('HC_EMPTY_RUN') else json.dumps({'address':address}))
@@ -40,9 +42,23 @@ with open(root/'hc.lock','a') as lock:
  elif args[0]=='label':
   for value in args[2:]:k,v=value.split('=',1);db[args[1]]['labels'][k]=v
   (root/'hc.json').write_text(json.dumps(db));print('{}')
+ elif args[0]=='kill':
+  t=next((v for k,v in db.items() if args[1] in [k,v.get('name')]),None)
+  if t is None:sys.exit(3)
+  t['state']='finished';(root/'hc.json').write_text(json.dumps(db))
+ elif args[0]=='rm':
+  key=next((k for k,v in db.items() if args[1] in [k,v.get('name')]),None)
+  if key is None:sys.exit(3)
+  del db[key];(root/'hc.json').write_text(json.dumps(db))
+ elif args[0]=='connect':
+  req=json.loads(sys.stdin.readline());path=root/'layout.json'
+  doc=json.loads(path.read_text()) if path.exists() else {'version':1,'value':{'spaces':[{'id':'boss-space','name':'boss','tabs':[]}]}}
+  if req['method']=='doc.set':
+   doc={'version':doc['version']+1,'value':req['params']['value']};path.write_text(json.dumps(doc))
+  print(json.dumps({'jsonrpc':'2.0','id':1,'result':doc}))
+ elif args[0] in ('read','keys','wait'):print('')
  else:sys.exit(4)
 '''
-LAYOUT="import sys\nprint('fixture-space fixture-tab' if sys.argv[1]=='add-space' else 'ok')\n"
 
 
 class TaskTests(unittest.TestCase):
@@ -50,16 +66,12 @@ class TaskTests(unittest.TestCase):
         self.tmp=tempfile.TemporaryDirectory(prefix='leha-tasks-')
         self.root=Path(self.tmp.name); self.repo=self.root/'repo'; self.repo.mkdir()
         self.home=self.root/'home'; self.home.mkdir()
-        self.skill=self.root/'skill'; shutil.copytree(SOURCE,self.skill/'scripts',ignore=shutil.ignore_patterns('__pycache__'))
-        shutil.copytree(SOURCE.parent/'roles',self.skill/'roles')
-        with open(self.skill/'scripts/common.sh','a') as f:f.write('\nfb_accept_trust() { :; }\nfb_port_busy() { return 1; }\n')
-        (self.skill/'scripts/layout.py').write_text(LAYOUT)
         (self.root/'bin').mkdir(); (self.root/'bin/hc').write_text(HC); (self.root/'bin/hc').chmod(0o755)
         conf=self.home/'.config/leha-loop';conf.mkdir(parents=True)
         (conf/'fixture.env').write_text('WORKER_CMD=(fixture-worker --model fixture)\nMERGER_RESET=""\nWORKER_PORTS=4100-4120\nPREFIX=fixture-\n')
         self.env={k:v for k,v in os.environ.items() if not k.startswith(('FB_','LEHA_','HC_'))}
         self.env.update(HOME=str(self.home),FIXTURE=str(self.root),FB_REPO=str(self.repo),FB_PROJ='fixture',FB_TASK_HOME=str(self.root/'durable'),
-            HC_TERMINAL_ID='boss',MAX_PARALLEL_WORKERS='2',PATH=str(self.root/'bin')+':/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin',
+            HC_TERMINAL_ID='boss',MAX_PARALLEL_WORKERS='2',LEHA_LOOP_NO_TRUST='1',PATH=str(self.root/'bin')+':/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin',
             GIT_CONFIG_GLOBAL=os.devnull,GIT_CONFIG_SYSTEM=os.devnull,GIT_AUTHOR_NAME='Fixture',GIT_AUTHOR_EMAIL='fixture@example.invalid',GIT_COMMITTER_NAME='Fixture',GIT_COMMITTER_EMAIL='fixture@example.invalid')
         self.db({'boss':{'address':'boss','name':'boss','state':'live','status':{'state':'idle','app':'pi'},'labels':{'herdr.space':'boss-space'}}})
         self.git('init','-q','-b','main')
@@ -74,8 +86,8 @@ class TaskTests(unittest.TestCase):
         return json.loads(path.read_text())
     def git(self,*args,where=None):
         return subprocess.check_output(['git','-C',str(where or self.repo),*args],env=self.env,text=True,stderr=subprocess.STDOUT).strip()
-    def call(self,*args,ok=True,env=None,script='task.sh'):
-        r=subprocess.run(['bash',str(self.skill/'scripts'/script),*map(str,args)],cwd=self.repo,env={**self.env,**(env or {})},text=True,capture_output=True,timeout=30)
+    def call(self,*args,ok=True,env=None,cmd='task'):
+        r=subprocess.run([BIN,cmd,*map(str,args)],cwd=self.repo,env={**self.env,**(env or {})},text=True,capture_output=True,timeout=30)
         if ok:self.assertEqual(r.returncode,0,r.stderr)
         else:self.assertNotEqual(r.returncode,0,r.stdout)
         return r
@@ -100,6 +112,10 @@ class TaskTests(unittest.TestCase):
         review=self.home/'.cache/leha-loop/fixture/reviews'/('review-'+t['branch']+'.md')
         review.write_text(t['branch']+'@'+head+': APPROVED — fixture\n')
         self.report_as(t,'approved');return head
+    def layout(self):return json.loads((self.root/'layout.json').read_text())['value']
+    def panes(self,x):
+        if isinstance(x,dict):return ([x['content']['terminal']] if 'terminal' in (x.get('content') or {}) else [])+[t for y in x.values() for t in self.panes(y)]
+        return [t for y in x for t in self.panes(y)] if isinstance(x,list) else []
     def finish_terminal(self,t):
         db=self.db();db[t['terminal']]['state']='finished';self.db(db)
 
@@ -112,9 +128,11 @@ class TaskTests(unittest.TestCase):
         self.assertIn('leha.task='+t['id'],call);self.assertIn('leha.project=fixture',call);self.assertEqual(t['state'],'working')
         self.assertIn('FB_PROJ=fixture',call);self.assertIn('FB_REPO='+str(self.repo),call);self.assertIn('FB_TASK_HOME='+str(self.root/'durable'),call)
         runtime=json.loads((self.home/'.cache/leha-loop/fixture/state.json').read_text())
-        self.assertEqual(runtime['feature']['task_id'],t['id']);self.assertTrue(any('herdr.space=fixture-space' in c for c in self.calls('label')))
+        self.assertEqual(runtime['feature']['task_id'],t['id']);self.assertEqual(call[call.index('--cwd')+1],t['worktree']);self.assertEqual(runtime['feature']['parent'],'boss')
+        space=self.layout()['spaces'][-1];self.assertEqual(space['folder'],t['worktree'])
+        self.assertTrue(any('herdr.space='+space['id'] in c for c in self.calls('label')))
     def test_direct_launcher_registers_conservative_ownership(self):
-        self.call('direct','direct-worker',self.brief,script='mkworker.sh')
+        self.call('direct','direct-worker',self.brief,cmd='mkworker')
         ts=self.cli('list');self.assertEqual(len(ts),1);self.assertEqual(ts[0]['owns'],['.']);self.assertEqual(ts[0]['state'],'working')
     def test_capacity_queues_without_starting_extra_worker(self):
         self.env['MAX_PARALLEL_WORKERS']='1';a=self.add('one');b=self.add('two','b.txt')
@@ -212,7 +230,7 @@ class TaskTests(unittest.TestCase):
         b=self.add('second');self.cli('start',b);self.assertEqual(self.task(b)['state'],'queued')
     def test_stale_approved_sha_cannot_be_merged_or_accepted(self):
         t=self.launch(self.add());self.change(t);self.approve(t);self.change(t,body='later\n')
-        self.call('feature',script='merge.sh',ok=False);self.call('accept',t['id'],ok=False)
+        self.call('feature',cmd='merge',ok=False);self.call('accept',t['id'],ok=False)
     def test_invalid_scope_and_dependency_are_rejected(self):
         for scope in ['../outside','/tmp/outside','src/*']:
             self.call('add','--branch','feature','--name','worker','--brief',self.brief,'--owns',scope,ok=False)
@@ -237,20 +255,20 @@ class TaskTests(unittest.TestCase):
         self.cli('recover','--apply');self.call('resume',t['id'],ok=False);self.assertEqual(len(self.calls('run')),1)
     def test_direct_launch_cannot_bypass_capacity_or_create_duplicate_queued_task(self):
         self.env['MAX_PARALLEL_WORKERS']='1';self.launch(self.add())
-        self.call('direct','direct-worker',self.brief,script='mkworker.sh',ok=False)
+        self.call('direct','direct-worker',self.brief,cmd='mkworker',ok=False)
         ts=self.cli('list');self.assertEqual(len(ts),2);self.assertEqual(ts[1]['state'],'queued');self.assertFalse((self.home/'.herdr/worktrees/fixture/direct').exists())
-        self.call('direct','direct-worker',self.brief,script='mkworker.sh',ok=False);self.assertEqual(len(self.cli('list')),2);self.assertEqual(len(self.calls('run')),1)
+        self.call('direct','direct-worker',self.brief,cmd='mkworker',ok=False);self.assertEqual(len(self.cli('list')),2);self.assertEqual(len(self.calls('run')),1)
     def test_cancel_lost_task_keeps_worktree_and_never_kills_processes(self):
         t=self.launch(self.add());self.finish_terminal(t);self.cli('recover','--apply');self.cli('cancel',t['id'])
         self.assertTrue(Path(t['worktree']).exists());self.assertFalse(self.calls('kill'));self.assertEqual(self.task(t['id'])['state'],'cancelled')
     def test_parallel_resumes_never_duplicate_a_lost_worker(self):
         t=self.launch(self.add());self.finish_terminal(t);self.cli('recover','--apply')
-        def resume(_):return subprocess.run(['bash',str(self.skill/'scripts/task.sh'),'resume',t['id']],cwd=self.repo,env=self.env,text=True,capture_output=True,timeout=30)
+        def resume(_):return subprocess.run([BIN,'task','resume',t['id']],cwd=self.repo,env=self.env,text=True,capture_output=True,timeout=30)
         with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:results=list(pool.map(resume,range(2)))
         self.assertEqual(sum(r.returncode==0 for r in results),1);self.assertEqual(len(self.calls('run')),2)
     def test_cancel_cannot_race_a_launch_and_release_live_ownership(self):
         key=self.add()
-        def invoke(command):return subprocess.run(['bash',str(self.skill/'scripts/task.sh'),command,key],cwd=self.repo,env=self.env,text=True,capture_output=True,timeout=30)
+        def invoke(command):return subprocess.run([BIN,'task',command,key],cwd=self.repo,env=self.env,text=True,capture_output=True,timeout=30)
         with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:list(pool.map(invoke,['start','cancel']))
         t=self.task(key)
         if t['state']=='cancelled':self.assertFalse(self.calls('run'))
@@ -259,10 +277,109 @@ class TaskTests(unittest.TestCase):
         key=self.add();self.git('branch','other-base')
         self.call('start',key,env={'BASE':'other-base'},ok=False);self.assertFalse(self.calls('run'))
         self.assertEqual(self.task(key)['base'],'main')
-    def test_runtime_updates_are_atomic_and_do_not_lose_other_branches(self):
-        p=self.root/'runtime.json';p.write_text('{}')
-        def update(n):subprocess.check_call([sys.executable,str(SOURCE/'state.py'),str(p),'set','b'+str(n),'phase','working'],stdout=subprocess.DEVNULL)
-        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:list(pool.map(update,range(16)))
-        self.assertEqual(len(json.loads(p.read_text())),16)
+    # Features: an integration branch with small slices, each reviewed and merged on its own.
+    def feature(self,name='sber'):
+        self.call('add',name,cmd='feature');return self.home/'.herdr/worktrees/fixture'/name
+    def slice(self,branch,owned='a.txt',deps=(),into='sber'):
+        args=['add','--branch',branch,'--name','w-'+branch,'--brief',self.brief,'--owns',owned,'--into',into]
+        for d in deps:args.extend(['--depends-on',d])
+        return self.cli(*args)['id']
+    def land(self,t,wt):
+        self.approve(t);self.git('-c','commit.gpgsign=false','merge','--no-ff','-m','slice',t['branch'],where=wt);self.cli('accept',t['id'])
+    def test_slice_forks_from_and_targets_its_feature_branch(self):
+        wt=self.feature();(wt/'plan.txt').write_text('plan\n');self.git('add','.',where=wt);self.git('-c','commit.gpgsign=false','commit','-qm','plan',where=wt)
+        t=self.launch(self.slice('sber-client'));self.assertEqual(t['base'],'sber');self.assertEqual(t['into'],'sber')
+        self.assertEqual(self.git('rev-parse','HEAD',where=t['worktree']),self.git('rev-parse','sber'));self.assertNotEqual(self.git('rev-parse','sber'),self.git('rev-parse','main'))
+        runtime=json.loads((self.home/'.cache/leha-loop/fixture/state.json').read_text());self.assertEqual(runtime['sber-client']['base'],'sber')
+        prompt=self.calls('run')[0][-1];self.assertIn('one slice of the feature sber',prompt);self.assertIn('base sber',prompt)
+    def test_slices_merge_into_the_feature_and_release_dependent_slices_there(self):
+        wt=self.feature();a=self.slice('sber-client');b=self.slice('sber-wire','b.txt',[a]);self.cli('start',b)
+        t=self.launch(a);self.change(t);self.assertFalse(self.call('check','sber',cmd='feature',ok=False).stderr)
+        self.approve(t);self.assertIn('APPROVED',self.call('sber-client',cmd='verdict').stdout)
+        self.call('accept',a,ok=False)
+        self.git('-c','commit.gpgsign=false','merge','--no-ff','-m','slice','sber-client',where=wt);self.cli('accept',a)
+        second=self.task(b);self.assertEqual(second['state'],'working')
+        self.assertEqual(self.git('rev-parse','HEAD',where=second['worktree']),self.git('rev-parse','sber'))
+        self.assertEqual((self.repo/'a.txt').read_text(),'base\n');self.assertIn('NOT READY',self.call('check','sber',cmd='feature',ok=False).stdout)
+        self.change(second,'b.txt');self.land(second,wt)
+        self.assertIn('READY — sber@',self.call('check','sber',cmd='feature').stdout)
+        listed=json.loads(self.call('list',cmd='feature').stdout)[0];self.assertEqual([x['state'] for x in listed['slices']],['merged','merged'])
+    def test_feature_merge_goes_to_the_merger_only_when_every_slice_is_in(self):
+        wt=self.feature();db=self.db();db['fixture-merger']={'address':'fixture-merger','name':'fixture-merger','state':'live','status':{'state':'idle','app':'claude-code'},'labels':{}};self.db(db)
+        t=self.launch(self.slice('sber-client'));self.change(t);self.approve(t)
+        self.call('merge','sber',cmd='feature',ok=False)
+        self.call('sber-client',cmd='merge');sent=self.calls('send')[-1][-1]
+        self.assertIn('merge sber-client into sber in '+str(wt),sent);self.assertIn('checked out in '+str(wt),sent)
+        self.git('-c','commit.gpgsign=false','merge','--no-ff','-m','slice','sber-client',where=wt);self.cli('accept',t['id'])
+        self.call('merge','sber',cmd='feature');sent=self.calls('send')[-1][-1]
+        self.assertIn('merge feature sber into main in '+str(self.repo),sent);self.assertIn('checked out in '+str(self.repo),sent)
+    def test_slice_and_feature_cleanup_check_their_own_targets(self):
+        wt=self.feature();t=self.launch(self.slice('sber-client'));self.change(t)
+        self.call('cleanup','sber',cmd='feature',ok=False);self.call('sber-client','w-sber-client',cmd='cleanup-worker',ok=False)
+        self.land(t,wt);self.call('cleanup','sber',cmd='feature',ok=False)
+        self.call('sber-client','w-sber-client',cmd='cleanup-worker');self.assertFalse(Path(t['worktree']).exists())
+        self.call('cleanup','sber',cmd='feature',ok=False);self.assertTrue(wt.exists())
+        self.git('-c','commit.gpgsign=false','merge','--no-ff','-m','feature','sber')
+        self.call('cleanup','sber',cmd='feature');self.assertFalse(wt.exists());self.assertEqual((self.repo/'a.txt').read_text(),'feature\n')
+        self.call('add','--branch','late','--name','w-late','--brief',self.brief,'--owns','a.txt','--into','sber',ok=False)
+    def test_slice_targets_are_validated(self):
+        self.call('add','--branch','x','--name','w-x','--brief',self.brief,'--owns','a.txt','--into','missing',ok=False)
+        self.feature();plain=self.add('plain','c.txt')
+        self.call('add','--branch','sber/part','--name','w-part','--brief',self.brief,'--owns','a.txt','--into','sber',ok=False)
+        self.call('add','--branch','sber-part','--name','w-part','--brief',self.brief,'--owns','a.txt','--into','sber','--depends-on',plain,ok=False)
+        self.call('add','sber',cmd='feature',ok=False);self.call('add','plain',cmd='feature',ok=False)
+    def test_size_over_the_limit_warns_the_boss_but_does_not_block_review(self):
+        self.env['MAX_SLICE_LINES']='3';self.feature();t=self.launch(self.slice('sber-client'))
+        self.change(t,body='1\n2\n');r=self.report_as(t,'ready_for_review');self.assertFalse(r['size']['over']);self.assertNotIn('OVER',self.calls('send')[-1][-1])
+        self.change(t,body='1\n2\n3\n4\n');r=self.report_as(t,'ready_for_review')
+        self.assertTrue(r['size']['over']);self.assertEqual(r['size']['lines'],5);self.assertEqual(self.task(t['id'])['state'],'ready_for_review')
+        self.assertIn('OVER MAX_SLICE_LINES=3',self.calls('send')[-1][-1])
+    def test_slice_reviewer_is_told_to_judge_the_slice_against_its_brief(self):
+        self.feature();t=self.launch(self.slice('sber-client'));self.change(t);self.report_as(t,'ready_for_review')
+        db=self.db();db[t['terminal']]['status']['state']='idle';self.db(db)
+        self.call('sber-client',cmd='review-ok');self.call('sber-client',cmd='review',env={'HC_TERMINAL_ID':t['terminal']})
+        prompt=self.calls('run')[-1][-1];self.assertIn('one slice of the feature sber',prompt);self.assertIn(t['brief'],prompt);self.assertIn('git diff sber...<branch>',prompt)
+    # Native Herdr ownership: workers are children of the Boss, reviewers of their worker.
+    def test_missing_or_dead_boss_fails_before_creating_a_worktree(self):
+        wt=self.home/'.herdr/worktrees/fixture/direct';env=dict(self.env);env.pop('HC_TERMINAL_ID')
+        r=subprocess.run([BIN,'mkworker','direct','w-direct',str(self.brief)],cwd=self.repo,env=env,text=True,capture_output=True)
+        self.assertNotEqual(r.returncode,0);self.assertFalse(wt.exists());self.assertFalse(self.calls('run'))
+        db=self.db();db['boss']['state']='finished';self.db(db)
+        self.call('direct','w-direct',self.brief,cmd='mkworker',ok=False);self.assertFalse(wt.exists());self.assertFalse(self.calls('run'))
+    def test_explicit_external_parent_is_supported(self):
+        env=dict(self.env);env.pop('HC_TERMINAL_ID');env['FB_PARENT']='boss'
+        r=subprocess.run([BIN,'mkworker','direct','w-direct',str(self.brief)],cwd=self.repo,env=env,text=True,capture_output=True)
+        self.assertEqual(r.returncode,0,r.stderr);call=self.calls('run')[0];self.assertEqual(call[call.index('--parent')+1],'boss')
+    def ready(self):
+        t=self.launch(self.add());self.change(t);self.report_as(t,'ready_for_review')
+        db=self.db();db[t['terminal']]['status']['state']='idle';db[t['terminal']]['labels'].update({'herdr.space':'worker-space','herdr.tab':'worker-tab'});self.db(db)
+        self.call('feature',cmd='review-ok');return t
+    def test_reviewer_is_a_child_of_the_recorded_worker_in_a_pane_beside_it(self):
+        t=self.ready();self.call('feature',cmd='review');call=self.calls('run')[-1]
+        self.assertEqual(call[call.index('--parent')+1],t['terminal']);self.assertIn('--outlive-parent',call);self.assertNotIn('--no-parent',call)
+        self.assertEqual(call[call.index('--cwd')+1],t['worktree']);self.assertIn('leha.role=reviewer',call)
+        panes=self.panes(self.layout());self.assertEqual(panes[panes.index(t['terminal'])+1],[v for v in self.db().values() if v['name']=='fixture-review-feature'][0]['address'])
+        self.assertTrue(any('herdr.space=worker-space' in c and 'herdr.tab=worker-tab' in c for c in self.calls('label')))
+        self.call('feature',cmd='review',ok=False)
+    def test_replacement_reviewer_takes_the_previous_reviewers_pane(self):
+        t=self.ready();self.call('feature',cmd='review');first=self.calls('run')[-1];old=[k for k,v in self.db().items() if v['name']=='fixture-review-feature'][0]
+        self.change(t,body='second\n');self.report_as(t,'ready_for_review');self.call('feature',cmd='review-ok');self.call('feature',cmd='review')
+        new=[k for k,v in self.db().items() if v['name']=='fixture-review-feature'];self.assertEqual(len(new),1)
+        panes=self.panes(self.layout());self.assertIn(self.db()[new[0]]['address'],panes);self.assertEqual(len(panes),2);self.assertTrue(self.calls('kill'))
+    def test_dead_or_unknown_worker_keeps_the_previous_reviewer_and_report(self):
+        t=self.ready();report=self.home/'.cache/leha-loop/fixture/reviews/review-feature.md';report.write_text('Keep this report')
+        self.finish_terminal(t);runs=len(self.calls('run'));self.call('feature',cmd='review',ok=False)
+        self.assertEqual(report.read_text(),'Keep this report');self.assertEqual(len(self.calls('run')),runs);self.assertFalse(self.calls('kill'));self.assertFalse(self.calls('rm'))
+    def test_merger_and_dev_server_are_independent_terminals(self):
+        conf=self.home/'.config/leha-loop/fixture.env';conf.write_text(conf.read_text()+'DEV_CMD=(fixture-dev --port 1)\n')
+        self.call(cmd='team-up');runs=self.calls('run');self.assertEqual(len(runs),2)
+        for call in runs:self.assertIn('--no-parent',call);self.assertIn('--keep',call);self.assertNotIn('--parent',call)
+        self.assertEqual([t['name'] for t in self.layout()['spaces'][0]['tabs']],['merge','dev'])
+        self.call(cmd='team-up');self.assertEqual(len(self.calls('run')),2)
+    def test_every_command_explains_itself(self):
+        for cmd in ['task','feature','merge','review','verdict','watch','babysit','mkworker','cleanup-worker','review-ok','wait-review','send','status','team-up','restart-dev','layout']:
+            r=subprocess.run([BIN,cmd,'--help'],cwd=self.root,env=self.env,text=True,capture_output=True)
+            self.assertEqual(r.returncode,0,cmd);self.assertIn('leha-loop '+cmd,r.stdout)
+        r=subprocess.run([BIN,'nonsense'],cwd=self.repo,env=self.env,text=True,capture_output=True);self.assertEqual(r.returncode,2);self.assertIn('unknown command',r.stderr)
 
 if __name__=='__main__':unittest.main()

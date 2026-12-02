@@ -1,0 +1,68 @@
+# Working on leha-loop
+
+This repository is built and used by agents. `leha-loop` is the one command-line tool the agents of a team call (Boss, workers, the merger); `SKILL.md` is the playbook the Boss reads. Humans mostly read the README.
+
+## Build and check
+
+```sh
+cargo build                  # the tests below run target/debug/leha-loop
+cargo test                   # unit tests
+python3 tests/test_cli.py    # end-to-end: the built binary against temporary git repos and a fake hc
+cargo clippy --all-targets   # must stay free of warnings
+```
+
+Run all four before you report a change as done. One test: `python3 tests/test_cli.py TaskTests.test_native_launch_and_metadata`. The end-to-end tests never start agents and never touch a real project or the real Herdr core. To try a change against real agents, use the Docker sandbox below, never the user's running team.
+
+## Try it with real agents, in a container
+
+The end-to-end tests prove the gates; they cannot show whether an agent that has only `SKILL.md` and `--help` can actually run a team with the tool. For that, and for any change to the playbook, the roles, the help texts or a command's output, run a real team in the Docker sandbox. It is the standard acceptance check for this project.
+
+```sh
+tests/docker/run.sh up             # release build, container, its own herdr-core, a copy of tests/docker/toy
+tests/docker/run.sh boss           # a Claude Boss gets tests/docker/request.md and works alone
+tests/docker/run.sh screen boss    # its screen; `screen toy-merger`, `screen <worker>` for the others
+tests/docker/run.sh sh leha-loop status
+tests/docker/run.sh result         # git log, tasks, features, the checks on main, the Boss's RESULT.md
+tests/docker/run.sh down           # remove the container and its home
+```
+
+- The container has its own `hc` core, so nothing reaches the user's terminals, layout or projects. Real Claude workers and a real Codex reviewer run inside it.
+- It uses a copy of the host's Claude and Codex access tokens with the refresh tokens blanked: it works while those tokens last and cannot rotate the host's login. `down` deletes the copy. Never mount the real `~/.claude` or `~/.codex`.
+- A run takes real time and tokens (a sliced feature is roughly four workers, four reviews and five merges). Start it once per meaningful change, not per edit, and let it finish.
+- Read the result as a user of the tool would: did the Boss slice the feature, did each slice get its own review and merge, how many rounds, is `main` green and clean. The request asks the Boss to end `RESULT.md` with what was unclear, awkward or wrong in `leha-loop`; treat each point as a bug report against the help text, the playbook or the command.
+- To test another scenario, pass your own request: `tests/docker/run.sh boss /path/to/request.md`.
+
+## Code map
+
+| File | What lives there |
+| --- | --- |
+| `src/main.rs` | command dispatch, the top-level help |
+| `src/help.rs` | `leha-loop <command> --help` texts |
+| `src/config.rs` | project discovery; the bash config read through `bash` into `Ctx` |
+| `src/util.rs` | errors with exit codes, subprocesses, `hc` and `git` helpers, atomic JSON, file locks |
+| `src/state.rs` | `state.json` (runtime branch cache) and `features.json` |
+| `src/tasks.rs` | the durable task registry: queue, ownership, reports, recovery, feature checks, `task` CLI |
+| `src/cmds.rs` | everything else: `mkworker`, `review`, `verdict`, `merge`, `feature`, `cleanup-worker`, `watch`, `babysit`, `status`, team |
+| `src/layout.rs` | the Herdr app layout document |
+| `src/roles.rs` + `roles/*.md` | role templates, compiled into the binary |
+| `tests/test_cli.py` | the fake `hc` and every end-to-end test |
+| `tests/docker/` | the sandbox for real agents: `run.sh`, the image, the toy project and its request |
+
+## Rules that are easy to break
+
+- **The readers are agents.** A command's output and errors are an agent's only view of what happened. An error says what is wrong and what to do next, and names the exact command. Keep one line per fact; keep JSON output for `task` and `feature list`.
+- **Help is part of the interface.** A new command or flag, a changed exit code or a changed refusal goes into `src/help.rs` and, if the Boss or a worker needs it, into `SKILL.md`, `TASKS.md` or a role template in the same change. `test_every_command_explains_itself` lists the commands that must have help.
+- **Exit codes are a contract.** `verdict` 0/3/4/5, `babysit` 0/1/2, `wait-review` 0/1/2, `review-ok` 3, unknown command 2, everything else 1 on failure. The roles and the playbook rely on them.
+- **Stored formats are shared with running teams.** `tasks.json`, `state.json`, `features.json`, review report names and the verdict line (`<branch>@<sha>: APPROVED — …`) must stay readable by an older and a newer binary; add fields, do not rename them.
+- **Gates never weaken silently.** A review runs only for the exact commit the Boss allowed, a merge only for an APPROVED current HEAD, acceptance only for real git ancestry, cleanup only after every check. A change to one of these needs a test that shows the refusal.
+- **Nothing is guessed from UI focus.** Owners, parents and targets come from recorded state or explicit arguments.
+- **Templates fail loudly.** An unknown `{{VAR}}` in a role is an error. New variables are passed in `render(...)` where the role is used.
+- **No new runtime dependencies** without a reason: the tool needs `git`, `bash` (for the config and `WT_SETUP`) and `hc`. Python is for the tests only.
+- **Secrets** are never printed, logged or put in briefs, reports or test fixtures.
+
+## Adding a command
+
+1. Implement it in `src/cmds.rs` (or `src/tasks.rs` for the registry) as `fn name(ctx: &Ctx, args: &[String]) -> Res<i32>`, returning the exit code.
+2. Register it in `src/main.rs` and in the top-level `HELP`; add its text to `src/help.rs`.
+3. Add an end-to-end test in `tests/test_cli.py`, including the refusals.
+4. Document it where its user reads: `SKILL.md` for the Boss, a role in `roles/` for a worker, reviewer or merger.

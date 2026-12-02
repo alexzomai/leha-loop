@@ -1,0 +1,101 @@
+#!/bin/bash
+# A real team in a disposable container: herdr-core, a Claude Boss, Claude workers, a Codex reviewer
+# and the leha-loop build from this checkout, working on a copy of tests/docker/toy.
+# Nothing here touches the host's Herdr core, its terminals or any real project.
+#
+# usage: tests/docker/run.sh up                 build, start the container, the core and the toy repo
+#        tests/docker/run.sh boss [request.md]  start the Boss on a request (default: request.md here)
+#        tests/docker/run.sh sh <command...>    run a command in the container, in the toy repo
+#        tests/docker/run.sh screen [name] [n]  an agent's screen (default: boss, 40 lines)
+#        tests/docker/run.sh result             what the run left behind: git log, tasks, features
+#        tests/docker/run.sh down               remove the container and its home (credentials included)
+#
+# Auth: the container gets a COPY of the host's Claude and Codex access tokens with the refresh
+# tokens blanked, so it can work for the tokens' remaining lifetime but can never rotate (and so
+# invalidate) the host's login. The copy lives in $BOX/home and is deleted by `down`.
+# Models: LEHA_BOSS_MODEL / LEHA_WORKER_MODEL (explicit ids; defaults below).
+set -euo pipefail
+HERE=$(cd "$(dirname "$0")" && pwd); ROOT=$(cd "$HERE/../.." && pwd)
+BOX=${LEHA_SANDBOX_DIR:-$HOME/.cache/leha-loop-sandbox}
+NAME=${LEHA_SANDBOX_NAME:-leha-sandbox}
+BOSS_MODEL=${LEHA_BOSS_MODEL:-claude-opus-5-5}
+WORKER_MODEL=${LEHA_WORKER_MODEL:-claude-sonnet-5-5}
+TOY=/home/agent/work/toy
+inbox() { docker exec -u agent -w "$TOY" "$NAME" "$@"; }
+
+case ${1:-} in
+up)
+  (cd "$ROOT" && cargo build --release)
+  docker build -q -t leha-loop-sandbox "$HERE" >/dev/null
+  docker rm -f "$NAME" >/dev/null 2>&1 || true
+  rm -rf "$BOX"; mkdir -p "$BOX/home"/{.claude,.codex,.config/leha-loop,work}; chmod 700 "$BOX"
+  hc_bin=$(readlink -f "$(command -v hc)"); claude_bin=$(readlink -f "$HOME/.local/bin/claude"); codex_bin=$(mise which codex 2>/dev/null || command -v codex)
+  # Access tokens only: a blank refresh token fails closed instead of rotating the host's.
+  python3 - "$BOX/home" <<'PY'
+import json, os, sys
+home = sys.argv[1]
+def save(path, data):
+    with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'w') as f: json.dump(data, f)
+d = json.load(open(os.path.expanduser('~/.claude/.credentials.json')))
+d['claudeAiOauth']['refreshToken'] = ''
+save(home + '/.claude/.credentials.json', d)
+d = json.load(open(os.path.expanduser('~/.codex/auth.json')))
+if isinstance(d.get('tokens'), dict): d['tokens']['refresh_token'] = ''
+save(home + '/.codex/auth.json', d)
+toy = '/home/agent/work/toy'
+save(home + '/.claude.json', {'hasCompletedOnboarding': True, 'bypassPermissionsModeAccepted': True, 'theme': 'dark',
+     'projects': {toy: {'hasTrustDialogAccepted': True, 'hasCompletedProjectOnboarding': True}}})
+PY
+  cp "$HOME/.codex/models_cache.json" "$BOX/home/.codex/" 2>/dev/null || true
+  printf '[projects."%s"]\ntrust_level = "trusted"\n' "$TOY" > "$BOX/home/.codex/config.toml"
+  cp -r "$HERE/toy" "$BOX/home/work/toy"; cp "$HERE/request.md" "$BOX/home/work/request.md"
+  # The sandbox is the isolation, so agents run without permission prompts and Codex without its own sandbox.
+  cat > "$BOX/home/.config/leha-loop/toy.env" <<CONF
+REPO_PATH=$TOY
+BASE=main
+PREFIX="toy-"
+MAX_REVIEW_ROUNDS=3
+MAX_PARALLEL_WORKERS=3
+MAX_SLICE_LINES=150
+DEV_CMD=()
+WORKER_PORTS=3900-3949
+WORKER_CMD=(claude --model $WORKER_MODEL --effort medium --dangerously-skip-permissions)
+MERGER_CMD=(claude --model $WORKER_MODEL --effort medium --dangerously-skip-permissions)
+REVIEWER_CMD=(codex --no-daemon --dangerously-bypass-approvals-and-sandbox)
+REVIEWER_MODEL=latest-sol
+COPY=()
+CONF
+  cat > "$BOX/home/.config/leha-loop/toy.notes.md" <<'NOTES'
+Project notes (toy sandbox):
+- OpenSpec: declined. Work with plain branches.
+- Checks: `python3 -m unittest discover -s tests -v`. There is no dev server and no UI; "checking live" means running `python3 -m paykit ...`.
+- This is a disposable container. There is no human to ask: decide from the request, docs/ and AGENTS.md.
+- Never push; there is no remote.
+NOTES
+  proxy=(); for v in HTTPS_PROXY HTTP_PROXY NO_PROXY https_proxy http_proxy no_proxy ALL_PROXY; do [ -n "${!v:-}" ] && proxy+=(-e "$v"); done
+  # Host network: the agents reach their APIs the same way the host does (a local proxy included).
+  docker run -d --name "$NAME" --network host "${proxy[@]}" \
+    -v "$BOX/home:/home/agent" -v "$hc_bin:/opt/tools/hc:ro" -v "$claude_bin:/opt/tools/claude:ro" -v "$codex_bin:/opt/tools/codex:ro" \
+    -v "$ROOT/target/release/leha-loop:/opt/tools/leha-loop:ro" -v "$ROOT/SKILL.md:/home/agent/.claude/skills/leha-loop/SKILL.md:ro" \
+    -v "$ROOT/TASKS.md:/home/agent/.claude/skills/leha-loop/TASKS.md:ro" -v "$ROOT/config.example.env:/home/agent/.claude/skills/leha-loop/config.example.env:ro" \
+    leha-loop-sandbox /opt/tools/hc serve >/dev/null
+  sleep 1
+  inbox bash -c 'git init -q -b main && git config user.name "Sandbox" && git config user.email sandbox@example.invalid && git add -A && git commit -qm "paykit: alfa provider" && python3 -m unittest discover -s tests 2>&1 | tail -1'
+  inbox hc server status >/dev/null && echo "sandbox $NAME is up: core running, toy repo at $TOY, home in $BOX/home"
+  ;;
+boss)
+  request=${2:-}; [ -z "$request" ] || cp "$request" "$BOX/home/work/request.md"
+  inbox hc run --bg --no-parent --keep --name boss --label herdr.space= --cwd "$TOY" \
+    claude --model "$BOSS_MODEL" --dangerously-skip-permissions "You are the feature boss for this project: load and follow the leha-loop skill. The team's tool is \`leha-loop\` (on PATH); the project config and notes already exist. The request from the user is in /home/agent/work/request.md. Read it and carry it out to the end." | head -1
+  echo "watch: $0 screen boss | $0 sh leha-loop status"
+  ;;
+sh) shift; inbox "$@" ;;
+screen) inbox hc read "${2:-boss}" --lines "${3:-40}" ;;
+result)
+  inbox bash -c 'echo "== git log main"; git log --oneline --graph -25 main; echo; echo "== branches"; git branch -a; echo; echo "== tasks"; leha-loop task list | grep -E "\"(id|branch|base|state)\"|lines" ; echo; echo "== features"; leha-loop feature list | grep -E "\"(feature|phase|merge)\""; echo; echo "== checks on main"; python3 -m unittest discover -s tests 2>&1 | tail -3; echo; echo "== RESULT.md"; cat /home/agent/work/RESULT.md 2>/dev/null || echo "(not written)"'
+  ;;
+down)
+  docker rm -f "$NAME" >/dev/null 2>&1 || true; rm -rf "$BOX"; echo "sandbox removed"
+  ;;
+*) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+esac

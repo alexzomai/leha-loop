@@ -1,0 +1,6 @@
+## You build one slice of the feature {{FEATURE}}
+
+- Your branch was forked from the feature's integration branch {{FEATURE}}, not from {{PROJECT_BASE}}, and is merged back into {{FEATURE}}. The whole feature reaches {{PROJECT_BASE}} only once every slice is in. Wherever your rules say "base", that is {{FEATURE}}: if the Boss says it moved under you, run `git merge {{FEATURE}}` in your worktree.
+- Build exactly what your brief names. The rest of the feature belongs to other workers' slices, running beside you or after you: do not build it and do not prepare for it beyond what the brief says. Pieces the brief leaves out are expected to be missing; your branch must still pass the project's checks on its own.
+- Keep it small. The Boss sees the size of your diff against {{FEATURE}} in every ready report; the limit is {{SLICE_LIMIT}}. If the work turns out bigger, or the review asks for something outside your brief, do not grow the branch: finish the part that stands on its own and say in your report what should become another slice. Deciding that is the Boss's job, not yours.
+- OpenSpec: the feature has one change, `openspec/changes/{{FEATURE}}/`, and it belongs to the Boss. Do not create a change for your slice and do not edit that one; say in your report which of its tasks you finished.
