@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <b>English</b> · <a href="README.ru.md">Русский</a> · <a href="README.he.md">עברית</a>
+  English · <a href="README.ru.md">Русский</a> · <a href="README.he.md">עברית</a>
 </p>
 
 <p align="center">
