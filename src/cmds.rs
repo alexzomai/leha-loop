@@ -152,6 +152,7 @@ fn reset(t: &str, command: &str) {
 /// Codex model for reviewers: REVIEWER_MODEL, where "latest-sol" means the newest gpt-<version>-sol
 /// in Codex's model cache (falls back to gpt-6.1-sol if the cache has none).
 fn reviewer_model(ctx: &Ctx) -> String {
+    // "none": the reviewer is not Codex; no model or directory arguments are added.
     if ctx.reviewer_model != "latest-sol" {
         return ctx.reviewer_model.clone();
     }
@@ -192,6 +193,15 @@ fn clip(line: &str) -> String {
 fn has_shells(screen: &str) -> bool {
     let re = Regex::new(r"[0-9]+ shells? still running|· [0-9]+ shells? ·").unwrap();
     nonblank_tail(screen, 4).iter().any(|l| re.is_match(l))
+}
+
+/// The number the next review of a branch gets. A review that ended without a verdict (the reviewer
+/// crashed or could not start) is not a round: its retry keeps the number and does not use up the limit.
+fn next_round(ctx: &Ctx, b: &str) -> i64 {
+    let rounds = sget(ctx, b, "rounds").parse::<i64>().unwrap_or(0);
+    let last = sget(ctx, b, "review_sha");
+    let no_verdict = !last.is_empty() && !report_verdict(ctx, b).is_some_and(|(_, sha)| same_commit(&ctx.repo, &sha, &last));
+    if no_verdict && rounds > 0 { rounds } else { rounds + 1 }
 }
 
 // ---- verdict ----
@@ -432,7 +442,7 @@ pub fn review_ok(ctx: &Ctx, a: &[String]) -> Res<i32> {
     if !d.is_empty() {
         bail!("{wt} has uncommitted changes; the worker commits first:\n{d}");
     }
-    let rounds = sget(ctx, b, "rounds").parse::<i64>().unwrap_or(0) + 1;
+    let rounds = next_round(ctx, b);
     if rounds > ctx.max_review_rounds && !force {
         return Err(die(3, format!("{b}: this would be review round {rounds} (limit {}). Tell the user what keeps failing; after they agree, run with --force.", ctx.max_review_rounds)));
     }
@@ -441,6 +451,10 @@ pub fn review_ok(ctx: &Ctx, a: &[String]) -> Res<i32> {
     let mut msg = format!("REVIEW ALLOWED for {b}@{head} (round {rounds}). Start it now as your rules say: {} review", ctx.exe);
     if !note.is_empty() {
         msg += &format!("\nBoss: {note}");
+    }
+    // A worker is often still finishing the turn in which it reported; wait for that turn instead of refusing.
+    if status(&w) == "working" {
+        quiet(&["hc", "wait", &w, "--timeout", "120"]);
     }
     send_checked(ctx, &w, &msg)?;
     println!("{b}@{head}: review allowed (round {rounds}), told {w}");
@@ -490,7 +504,7 @@ pub fn review(ctx: &Ctx, a: &[String]) -> Res<i32> {
     let reg = Reg::new(ctx)?;
     reg.phase(b, "reviewing", &[])?;
     let base = base_of(ctx, b);
-    let rounds = sget(ctx, b, "rounds").parse::<i64>().unwrap_or(0) + 1;
+    let rounds = next_round(ctx, b);
     let name = format!("{}review-{b}", ctx.prefix);
     let mut old = sget(ctx, b, "reviewer_term");
     // Close the previous reviewer; the new one takes its place in the layout
@@ -521,7 +535,11 @@ pub fn review(ctx: &Ctx, a: &[String]) -> Res<i32> {
     let mut argv = vec!["hc", "run", "--bg", "--parent", &w, "--outlive-parent", "--keep", "--label", "leha.role=reviewer", "--label", &label_branch, "--name", &name, "--cwd", &wts, "env"];
     argv.extend(envs.iter().map(|s| s.as_str()));
     argv.extend(refs(&ctx.reviewer_cmd));
-    argv.extend(["-m", &model, "--add-dir", &reviews, &prompt]);
+    if model == "none" {
+        argv.push(&prompt); // not Codex: REVIEWER_CMD is complete, it only gets the prompt
+    } else {
+        argv.extend(["-m", &model, "--add-dir", &reviews, &prompt]);
+    }
     let t = run(&argv).ok().and_then(|o| serde_json::from_str::<serde_json::Value>(&o.out).ok()).map(|v| text(&v, "address")).unwrap_or_default();
     if t.is_empty() {
         let _ = std::fs::remove_file(ctx.sent_file(&name));
@@ -857,7 +875,7 @@ fn start(ctx: &Ctx, name: &str, command: &[&str], space: &str) -> Res<String> {
 pub fn team_up(ctx: &Ctx, _: &[String]) -> Res<i32> {
     let space = ctx.space();
     if space.is_empty() {
-        eprintln!("The Boss is not in Herdr app (no HC_TERMINAL_ID or no herdr.space label): terminals will start, but without a layout");
+        eprintln!("note: the Boss is not in the Herdr app (no HC_TERMINAL_ID or no herdr.space label). Terminals start without tabs and panes; everything else works the same (normal for a headless run).");
     }
     let rules = render(ctx, "merger.md", &[])?;
     let name = ctx.merger();
@@ -923,6 +941,7 @@ pub fn status_cmd(ctx: &Ctx, _: &[String]) -> Res<i32> {
     let conf = ctx.conf.as_ref().map(|c| show(c)).unwrap_or_else(|| "none — see config.example.env".into());
     println!("Project: {} ({}), base {}, config: {conf}", ctx.proj, ctx.repo.display(), ctx.base);
     println!("Notes: {}", if ctx.notes_file.is_file() { show(&ctx.notes_file) } else { "none".into() });
+    println!("Slicing: {} (SLICE_DEPTH, MAX_SLICE_LINES in the config)", ctx.slicing());
     println!("\n== Project terminals");
     let ls: serde_json::Value = run(&["hc", "ls"]).ok().and_then(|o| serde_json::from_str(&o.out).ok()).unwrap_or_default();
     let (place, wts, repo) = (format!("{} / ", ctx.proj), format!("{}/", ctx.wt_root.display()), show(&ctx.repo));

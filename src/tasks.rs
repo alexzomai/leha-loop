@@ -813,6 +813,22 @@ impl<'a> Reg<'a> {
         self.save(&data)?;
         Ok(json!({"id": id, "state": "cancelled"}))
     }
+    /// Replace the brief of a task that has not started yet (a finding to add, a clearer scope).
+    pub fn change_brief(&self, key: &str, file: &Path) -> Res<Value> {
+        let body = Self::text_file(file)?;
+        let _guard = self.lock("registry")?;
+        let mut data = self.read()?;
+        let id = self.find(&data, key)?;
+        let task = data["tasks"][id.as_str()].clone();
+        self.actor(&task, false)?;
+        if !["todo", "queued"].contains(&st(&task)) {
+            bail!("{id} is {}: its worker already has the brief. Send the change with `leha-loop send {} <text>` instead", st(&task), text(&task, "worker"));
+        }
+        atomic_write(p(&text(&task, "brief")), body.as_bytes())?;
+        Self::event(&mut data["tasks"][id.as_str()], "brief_changed", json!({}));
+        self.save(&data)?;
+        Ok(json!({"id": id, "brief": task["brief"]}))
+    }
     pub fn change_scope(&self, key: &str, owned: &[String]) -> Res<Value> {
         let mut owned = scopes(owned)?;
         let _guard = self.lock("registry")?;
@@ -955,7 +971,7 @@ const USAGE: &str = "usage: leha-loop task add --branch B --name N --brief FILE 
        leha-loop task list | features | schedule | recover [--apply] | deliver [--retry-uncertain]
        leha-loop task show|start|resume|accept|cancel <ID>
        leha-loop task report <ID> --state <state> --file <report.md>
-       leha-loop task scope <ID> --owns PATH...
+       leha-loop task scope <ID> --owns PATH... | brief <ID> --file FILE
        leha-loop task adopt <branch> --owns PATH... [--brief FILE]";
 
 pub fn main(ctx: &Ctx, argv: &[String]) -> Res<i32> {
@@ -998,6 +1014,7 @@ pub fn main(ctx: &Ctx, argv: &[String]) -> Res<i32> {
             result
         }
         "scope" => r.change_scope(a.pos(0, "ID")?, &a.all("--owns"))?,
+        "brief" => r.change_brief(a.pos(0, "ID")?, p(&a.need("--file")?))?,
         "adopt" => r.adopt(a.pos(0, "branch")?, &a.all("--owns"), a.one("--brief").as_deref())?,
         "deliver" => r.deliver_pending(a.flags.iter().any(|f| f == "--retry-uncertain"))?,
         "cancel" => r.cancel(a.pos(0, "ID")?)?,

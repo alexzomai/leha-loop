@@ -32,13 +32,17 @@ Review and merge
   merge <branch>                          hand an approved branch to the merger
   cleanup-worker [--abandon] <branch> <name>
 
+Instructions
+  playbook [boss|tasks|config]            the Boss's playbook, the task contract, the config template
+  install-skill [project|claude|agents|DIR]  offer the boss role in this project (default) or wider
+  roles [name]                            list the built-in role templates, or print one
+
 Other
   layout show|find-tab|add-tab|add-space|rm-folder|swap|add-right
-  roles [name]                            list the built-in role templates, or print one
 
 `leha-loop <command> --help` explains one command: arguments, who runs it, exit codes.
 Errors go to stderr as `leha-loop: <what is wrong and what to do>`; exit code 1 unless the command's help says otherwise, 2 for an unknown command.
-Config: ~/.config/leha-loop/<repo-folder>.env (see config.example.env). Details: SKILL.md, TASKS.md.";
+Config: ~/.config/leha-loop/<repo-folder>.env (template: leha-loop playbook config).";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -59,10 +63,21 @@ fn main() {
     match cmd {
         "help" | "-h" | "--help" => return println!("{HELP}"),
         "version" | "-V" | "--version" => return println!("leha-loop {}", env!("CARGO_PKG_VERSION")),
+        "playbook" | "install-skill" => {
+            let done = if cmd == "playbook" { roles::playbook(rest.first().map(|s| s.as_str())) } else { roles::install_skill(rest) };
+            match done {
+                Ok(text) => println!("{}", text.trim_end()),
+                Err(e) => {
+                    eprintln!("leha-loop: {}", e.msg);
+                    std::process::exit(e.code);
+                }
+            }
+            return;
+        }
         "roles" => {
             match rest.first() {
                 None => roles::names().iter().for_each(|n| println!("{n}")),
-                Some(n) => match roles::built_in(n) {
+                Some(n) => match roles::built_in(n).or_else(|| roles::built_in(&format!("{n}.md"))) {
                     Some(t) => print!("{t}"),
                     None => {
                         eprintln!("leha-loop: no role template {n}");

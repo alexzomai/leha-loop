@@ -22,6 +22,8 @@ pub struct Ctx {
     pub max_review_rounds: i64,
     pub max_parallel: i64,
     pub max_slice_lines: i64,
+    /// How deep the Boss cuts features: off, coarse, normal or fine.
+    pub slice_depth: String,
     pub merge_tab: String,
     pub dev_tab: String,
     pub dev_name: String,
@@ -43,7 +45,7 @@ pub struct Ctx {
 // Variables already in the environment show through, exactly as when the scripts sourced it.
 const DUMP: &str = r#"
 [ -n "$1" ] && . "$1"
-for v in REPO_PATH BASE PREFIX WT_ROOT REVIEWS MAX_REVIEW_ROUNDS MERGE_TAB DEV_TAB DEV_NAME DEV_PORT WORKER_PORTS REVIEWER_MODEL WT_SETUP MERGER_RESET NOTES_FILE MAX_PARALLEL_WORKERS MAX_SLICE_LINES FB_TASK_HOME; do
+for v in REPO_PATH BASE PREFIX WT_ROOT REVIEWS MAX_REVIEW_ROUNDS MERGE_TAB DEV_TAB DEV_NAME DEV_PORT WORKER_PORTS REVIEWER_MODEL WT_SETUP MERGER_RESET NOTES_FILE MAX_PARALLEL_WORKERS MAX_SLICE_LINES SLICE_DEPTH FB_TASK_HOME; do
   eval "[ \"\${$v+x}\" ]" && eval "printf 'S\\0%s\\0%s\\0' \"$v\" \"\${$v}\""
 done
 for v in WORKER_CMD MERGER_CMD REVIEWER_CMD DEV_CMD COPY; do
@@ -104,6 +106,11 @@ pub fn load() -> Res<Ctx> {
         && path != repo {
             bail!("{arg} belongs to {path}, not {}. Set FB_PROJ=<other-name> for this repository.", show(&repo));
         }
+    // SLICE_DEPTH sets how deep features are cut; its size limit applies unless MAX_SLICE_LINES is set.
+    let slice_depth = get("SLICE_DEPTH", "normal");
+    let Some((_, depth_lines, _)) = DEPTHS.iter().find(|(name, _, _)| *name == slice_depth) else {
+        bail!("SLICE_DEPTH must be one of off, coarse, normal, fine (not {slice_depth})");
+    };
     let cfg = home().join(".config/leha-loop");
     let state = home().join(".cache/leha-loop").join(&proj);
     let reviews = PathBuf::from(get("REVIEWS", &show(&state.join("reviews"))));
@@ -137,7 +144,8 @@ pub fn load() -> Res<Ctx> {
         max_review_rounds: num("MAX_REVIEW_ROUNDS", 3)?,
         max_parallel: num("MAX_PARALLEL_WORKERS", 3)?,
         // Changed lines per branch before the Boss is warned to split it (0: no warning)
-        max_slice_lines: num("MAX_SLICE_LINES", 400)?,
+        max_slice_lines: num("MAX_SLICE_LINES", *depth_lines)?,
+        slice_depth,
         merge_tab: get("MERGE_TAB", "merge"),
         dev_tab: get("DEV_TAB", "dev"),
         dev_port: get("DEV_PORT", ""),
@@ -159,7 +167,21 @@ pub fn load() -> Res<Ctx> {
     Ok(ctx)
 }
 
+/// Slicing depths: name, changed lines a slice should stay under (0: no limit), what the Boss does.
+pub const DEPTHS: &[(&str, i64, &str)] = &[
+    ("off", 0, "do not slice: one branch per feature, as for a small fix"),
+    ("coarse", 800, "slice only along big seams (a layer, a subsystem): usually 2-3 slices per feature"),
+    ("normal", 400, "contract slice, independent slices in parallel, wiring slice"),
+    ("fine", 150, "one behaviour per slice; even a medium change is sliced"),
+];
+
 impl Ctx {
+    /// One line for the Boss: how deep to cut features in this project.
+    pub fn slicing(&self) -> String {
+        let what = DEPTHS.iter().find(|(n, _, _)| *n == self.slice_depth).map(|(_, _, w)| *w).unwrap_or("");
+        let limit = if self.max_slice_lines > 0 { format!("warn above {} changed lines per branch", self.max_slice_lines) } else { "no size warning".to_string() };
+        format!("{} — {what}; {limit}", self.slice_depth)
+    }
     /// The Boss's space in the Herdr app, from its own terminal's labels. Without a Boss terminal
     /// we do not guess: another terminal's space would get our tabs.
     pub fn space(&self) -> String {

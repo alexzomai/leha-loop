@@ -4,7 +4,7 @@
 pub fn of(cmd: &str) -> Option<&'static str> {
     Some(match cmd {
         "status" => "leha-loop status
-Boss. Read-only summary: config, project terminals, branches in work with their verdicts, durable tasks,
+Boss. Read-only summary: config, the project's slicing depth, project terminals, branches in work with their verdicts, durable tasks,
 features and slices, worktrees, branches not merged into BASE, OpenSpec changes, unpushed commits.
 Use it after a restart or context compaction instead of relying on memory.",
         "team-up" => "leha-loop team-up
@@ -46,7 +46,7 @@ leha-loop task start <ID> | schedule | list | show <ID> | features
 leha-loop task report <ID> --state <state> --file <report.md>
 leha-loop task accept <ID>
 leha-loop task recover [--apply] | resume <ID> | adopt <branch> --owns PATH... [--brief FILE]
-leha-loop task scope <ID> --owns PATH... | cancel <ID> | deliver [--retry-uncertain]
+leha-loop task scope <ID> --owns PATH... | brief <ID> --file FILE | cancel <ID> | deliver [--retry-uncertain]
 Durable task registry. Output is JSON. <ID> is T0001…, or a branch name (its newest task).
   add       Boss. Records a task; nothing starts. --owns are literal repo-relative paths (`.` = whole repo).
             --into makes it a slice of an open feature: forked from and merged into that branch.
@@ -60,6 +60,8 @@ Durable task registry. Output is JSON. <ID> is T0001…, or a branch name (its n
   recover   Boss. Read-only plan against live terminals; --apply reconciles metadata, launches nothing.
   resume    Boss. A new worker in a lost task's existing checkout; never when a worker is still live.
   adopt     Boss. Registers a worker started before durable tasks, without touching it.
+  brief     Boss. Replaces the brief of a task that has not started (todo or queued). A started worker
+            already has its brief: send it the change with `leha-loop send`.
   cancel    Boss. Metadata only; refuses while the worker or its reviewer is live.
 See TASKS.md for the full contract.",
         "mkworker" => "leha-loop mkworker <branch> <terminal-name> <task-file>
@@ -68,12 +70,17 @@ app space as a native child of the Boss. Registers a task owning the whole repos
 ownership is taken, the task is queued instead and the command fails with its ID.
 Prefer `task add` + `task start`: explicit ownership, dependencies and slices.",
         "review-ok" => "leha-loop review-ok [--force] <branch> [note for the worker]
-Boss. Allows one review of the branch's current HEAD and tells the worker to start it.
+Boss. Allows one review of the branch's current HEAD and tells the worker to start it. If the worker
+is still finishing its turn, waits for it (up to 2 minutes).
+A review that ended without a verdict (the reviewer crashed or could not start) is not a round: its
+retry keeps the round number.
 Exit code 3: this would exceed MAX_REVIEW_ROUNDS. Tell the user what keeps failing; --force only after they agree.",
         "review" => "leha-loop review [branch]
 Worker, in its own worktree (the branch defaults to the worktree's). Starts a new Codex reviewer in a pane
 to the right, as a native child of the worker, replacing the previous reviewer of the branch.
 Only for the exact HEAD the Boss allowed with review-ok, and once per allowance.
+The reviewer is REVIEWER_CMD. For Codex the tool appends `-m <model> --add-dir <reviews> <prompt>`;
+with REVIEWER_MODEL=none it appends only the prompt, for any other reviewer program.
 Report: <reviews>/review-<branch>.md. Next: `leha-loop wait-review` in the background.",
         "wait-review" => "leha-loop wait-review [branch]
 Worker, in the background after `review`. Waits for the report's verdict line for the reviewed HEAD
@@ -101,8 +108,25 @@ leha-loop layout rm-folder PATH | swap OLD NEW | add-right OLD NEW
 Reads and edits the Herdr app layout document, backing it up before every write (last 20 kept).
 SPEC: terminals in a row separated by commas, rows by '/', e.g. \"t33,t32/t10\". The other commands
 call this themselves; use it directly only to repair a layout.",
+        "playbook" => "leha-loop playbook [boss|tasks|config]
+Anyone. Prints instructions that ship with this build, so they always match its commands:
+  boss    (default) the feature boss's playbook: how to raise the team, slice a feature, run the cycle
+  tasks   the durable task and feature contract
+  config  the per-project config template for ~/.config/leha-loop/<repo-folder>.env
+The boss playbook is long: redirect it to a file and read the whole file.",
+        "install-skill" => "leha-loop install-skill [--force] [--remove] [project|claude|agents|DIR]
+User or setup. The program is installed once per machine and does nothing until it is called.
+The skill decides where an agent offers the feature boss role. It is a short SKILL.md that tells
+the agent to run `leha-loop playbook`:
+  project  (default) <this repository>/.claude/skills/leha-loop/: this project only. Ignored by git
+           locally, so it is not committed and workers' worktrees do not get it.
+  claude   ~/.claude/skills/leha-loop/: every project of this user
+  agents   ~/.agents/skills/leha-loop/: the same for agents that read that folder
+  DIR      any other skills directory, e.g. <repository>/.agents/skills/leha-loop
+--remove takes the skill away again. Replaces an older leha-loop skill; refuses a foreign SKILL.md
+unless --force. Safe to rerun.",
         "roles" => "leha-loop roles [name]
-Lists the built-in role templates, or prints one. To change a role for every project, save an edited
+Lists the built-in role templates, or prints one (`leha-loop roles worker` or `worker.md`). To change a role for every project, save an edited
 copy under the same name in ~/.config/leha-loop/roles/ (or $LEHA_LOOP_ROLES). For one project, use
 its ~/.config/leha-loop/<project>.notes.md instead.",
         _ => return None,

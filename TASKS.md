@@ -36,7 +36,7 @@ A direct old-style `leha-loop mkworker <branch> <name> <brief>` also registers a
 
 ## Features and slices
 
-A feature too big for one review is built on an integration branch, as small slices that are reviewed and merged one by one. See "Slice every feature" in SKILL.md for how the Boss cuts them.
+A feature too big for one review is built on an integration branch, as small slices that are reviewed and merged one by one. See "Slice every feature" in the Boss's playbook (`leha-loop playbook`) for how the Boss cuts them.
 
 ```sh
 leha-loop feature add sber-api                      # integration branch from BASE, in its own worktree
@@ -114,6 +114,8 @@ A live worker is left running. A launch that reached Core but lost its reply is 
 An explicit resume keeps the original worktree, branch, commits, dirty files and port; it does not run setup/copy/reset again. It creates a new terminal name and uses the explicitly resuming coordinator as parent; it does not reparent or kill an old shell. Missing/mismatched checkouts require manual investigation; they are not recreated automatically. Resumed workers inspect existing work before continuing.
 
 `leha-loop task cancel <ID>` is metadata-only. It never kills or deletes anything and refuses while a worker/reviewer is live or a merge is underway. Finish/stop work using the existing authorized cleanup workflow first; destructive `leha-loop cleanup-worker --abandon` still requires the user's consent. Cancellation does not satisfy dependencies.
+
+`leha-loop task brief <ID> --file <brief.md>` replaces the brief of a task that has not started (todo or queued); a started worker already has its copy.
 
 `leha-loop task scope <ID> --owns <path> ...` is an explicit coordinator-only scope correction; it refuses a new conflict with another active task. It does not authorize changing another task's files.
 

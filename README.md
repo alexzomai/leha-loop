@@ -3,6 +3,10 @@
 </p>
 
 <p align="center">
+  <b>English</b> · <a href="README.ru.md">Русский</a> · <a href="README.he.md">עברית</a>
+</p>
+
+<p align="center">
   <b>Turn one Claude Code session into a feature boss that runs a whole team of coding agents.</b><br>
   Parallel Claude workers in isolated worktrees, a fresh Codex reviewer for every review, a dedicated merger, all in one Herdr window.
 </p>
@@ -12,7 +16,7 @@
   <a href="https://herdr.app"><img alt="Runs on Herdr" src="https://img.shields.io/badge/runs%20on-Herdr-111111?style=flat-square"></a>
   <a href="https://github.com/Fission-AI/OpenSpec"><img alt="OpenSpec ready" src="https://img.shields.io/badge/OpenSpec-ready-2EA44F?style=flat-square"></a>
   <img alt="macOS | Linux" src="https://img.shields.io/badge/platform-macOS%20%7C%20Linux-lightgrey?style=flat-square">
-  <img alt="bash 3.2+" src="https://img.shields.io/badge/bash-3.2%2B-4EAA25?style=flat-square&logo=gnubash&logoColor=white">
+  <img alt="Rust" src="https://img.shields.io/badge/built%20with-Rust-B7410E?style=flat-square&logo=rust&logoColor=white">
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-blue?style=flat-square"></a>
 </p>
 
@@ -23,7 +27,7 @@
   <a href="#configuration">Configuration</a> ·
   <a href="#commands">Commands</a> ·
   <a href="#faq">FAQ</a> ·
-  <a href="SKILL.md">Full playbook</a>
+  <a href="roles/boss.md">Full playbook</a>
 </p>
 
 ---
@@ -44,15 +48,15 @@ Every handoff is checked by the tool, not by trust: a review only runs for the e
 
 - **Durable task registry and queue.** Stable IDs, copied briefs, explicit file ownership, dependencies and a parallel limit. Dependencies release only after reviewed work is actually merged and accepted by the Boss. One worker report command saves evidence and notifies the recorded owner; recovery is inspection-first and never duplicates live workers. See [TASKS.md](TASKS.md) for the CLI and migration contract.
 
-- **Small slices, not one big branch.** A feature gets an integration branch (`leha-loop feature add`) and is built as small slices (`leha-loop task add --into`), each with its own worker, review and merge. Independent slices run in parallel; the feature reaches `BASE` once, when every slice is in. A branch that outgrows `MAX_SLICE_LINES` is flagged to the boss.
+- **Small slices, not one big branch.** A feature gets an integration branch (`leha-loop feature add`) and is built as small slices (`leha-loop task add --into`), each with its own worker, review and merge. Independent slices run in parallel; the feature reaches `BASE` once, when every slice is in. The project sets how deep features are cut (`SLICE_DEPTH`), and a branch that outgrows `MAX_SLICE_LINES` is flagged to the boss.
 - **Parallel workers.** `leha-loop mkworker` creates a worktree, copies gitignored files (`node_modules`, `.env.local`), runs setup, assigns a free port and opens the worker in its own Herdr space.
 - **Cross-model review.** Each review gets a new Codex reviewer in a pane beside the worker. The worker reads the verdict and fixes findings itself.
 - **Commit-pinned verdicts.** `leha-loop verdict` returns `APPROVED`, `STALE` (the base changed the same files) or `NONE`, and `leha-loop merge` refuses anything but `APPROVED` for the current HEAD.
-- **Bounded review loops.** After `MAX_REVIEW_ROUNDS` the boss stops and asks you instead of looping forever.
+- **Bounded review loops.** After `MAX_REVIEW_ROUNDS` the boss stops and asks you instead of looping forever. A review that ended without a verdict (the reviewer crashed) is not a round.
 - **Self-healing babysitting.** `babysit` waits for an agent's turn to end, resumes dropped API connections, waits out usage limits and flags agents blocked on a prompt.
 - **Safe cleanup.** `leha-loop cleanup-worker` runs every check before deleting anything and refuses unmerged branches or dirty worktrees.
 - **Survives restarts.** Branch state (worker, port, reviewer, reviewed SHA, round, phase) lives in `state.json`; `leha-loop status` rebuilds the picture after a crash or context compaction.
-- **OpenSpec-native.** One change per worker, reviewers run `openspec validate --strict`, and merged but unarchived changes become your "to check" list.
+- **OpenSpec-native.** One change per worker, and for a sliced feature one change with a `tasks.md` section per slice. Reviewers run `openspec validate --strict`, and merged but unarchived changes become your "to check" list.
 - **You keep the keys.** Push, archive and anything destructive happen only on your explicit command.
 
 ## How it works
@@ -75,11 +79,22 @@ With [OpenSpec](https://github.com/Fission-AI/OpenSpec), branch = worktree = cha
 ## Install
 
 ```sh
-git clone https://github.com/alexzomai/leha-loop ~/.claude/skills/leha-loop
-cargo install --path ~/.claude/skills/leha-loop   # builds the `leha-loop` binary into ~/.cargo/bin
+cargo install --git https://github.com/alexzomai/leha-loop   # the program, once per machine
+cd /path/to/big-project && leha-loop install-skill           # the boss role, in this project only
 ```
 
-The clone gives Claude Code the boss playbook (`SKILL.md`); the binary is the one tool every agent on the team calls. After `git pull`, run `cargo install` again.
+The program is everything the team runs. Installed, it does nothing until it is called, and it carries its own instructions: `leha-loop playbook` prints the boss's playbook for exactly that build.
+
+The skill decides where your agent offers the feature boss role. It is a few lines that tell the agent to read the playbook, so it never goes stale. By default it goes into the current project (`.claude/skills/leha-loop/`, ignored by git locally), so you can run a big project through leha-loop and keep working on small ones the usual way. `leha-loop install-skill --remove` takes it away.
+
+| Target | Where | Who gets the role |
+| --- | --- | --- |
+| `install-skill` | `<project>/.claude/skills/leha-loop/` | Claude Code in this project only |
+| `install-skill claude` | `~/.claude/skills/leha-loop/` | Claude Code in every project |
+| `install-skill agents` | `~/.agents/skills/leha-loop/` | agents that read that folder, in every project |
+| `install-skill <dir>` | any skills folder | whoever reads it |
+
+To update, run `cargo install` again; the skills stay as they are.
 
 ### Requirements
 
@@ -117,9 +132,10 @@ Each project has one config at `~/.config/leha-loop/<repo-folder>.env`. It is ba
 | `PREFIX` | `myproj-` | terminal name prefix |
 | `WORKER_CMD` | `(claude --model claude-opus-5-5 --permission-mode auto)` | how workers start |
 | `MERGER_CMD` | same shape | how the merger starts |
-| `REVIEWER_CMD` / `REVIEWER_MODEL` | `(codex …)` / `latest-sol` | how reviewers start |
+| `REVIEWER_CMD` / `REVIEWER_MODEL` | `(codex …)` / `latest-sol` | how reviewers start; `REVIEWER_MODEL=none` for a reviewer that is not Codex |
 | `MAX_REVIEW_ROUNDS` | `3` | rounds before the boss asks you |
-| `MAX_SLICE_LINES` | `400` | changed lines per branch before the boss is warned to split it |
+| `SLICE_DEPTH` | `normal` | how deep the boss cuts a feature: `off` (one branch), `coarse` (2-3 slices), `normal`, `fine` (one behaviour per slice) |
+| `MAX_SLICE_LINES` | `400` | overrides the depth's size limit: changed lines per branch before the boss is warned to split it |
 | `MAX_PARALLEL_WORKERS` | `3` | unfinished task slots; ownership conflicts also serialize |
 | `FB_TASK_HOME` | `~/.local/share/leha-loop/<project>` | durable registry, copied briefs, reports and delivery receipts |
 | `DEV_CMD` / `DEV_PORT` / `DEV_URL` | `(npm run dev -- -p 3000)` | main dev server |
@@ -136,9 +152,10 @@ One binary, `leha-loop`, written in Rust. It finds the project from the current 
 
 | Command | Who runs it | What it does |
 | --- | --- | --- |
-| `leha-loop status` | boss | config, terminals, branches in work, worktrees, unmerged branches, OpenSpec changes |
+| `leha-loop status` | boss | config, slicing depth, terminals, branches in work, worktrees, unmerged branches, OpenSpec changes |
 | `leha-loop team-up` | boss | starts the merger and dev server; safe to rerun |
 | `leha-loop task add/start/list/show/schedule` | boss | durable task planning, ownership, dependencies and dispatch |
+| `leha-loop task brief <ID> --file <brief>` | boss | replaces the brief of a task that has not started |
 | `leha-loop feature add/list/check/merge/cleanup` | boss | a feature's integration branch: create it, see its slices, merge it into `BASE`, remove it |
 | `leha-loop task report <ID> --state <state> --file <report>` | worker | persist evidence and notify the actual coordinator, idempotently |
 | `leha-loop task accept <ID>` | boss | verify reviewed SHA is merged, accept and release queued dependencies |
@@ -152,6 +169,8 @@ One binary, `leha-loop`, written in Rust. It finds the project from the current 
 | `leha-loop merge <branch>` | boss | hands an approved branch to the merger |
 | `leha-loop restart-dev` | boss | restarts the dev server in place |
 | `leha-loop cleanup-worker <branch> <name>` | boss | removes worker, reviewer, space, worktree and branch |
+| `leha-loop playbook [boss\|tasks\|config]` | anyone | prints the boss's playbook, the task contract or the config template |
+| `leha-loop install-skill [--remove] [target]` | you | installs or removes the pointer skill |
 | `leha-loop layout` | the tool itself | reads and edits the Herdr app layout, with backups |
 
 ## Guardrails
@@ -174,6 +193,18 @@ A different model catches different mistakes, and a fresh reviewer per round has
 <summary><b>Why is a feature split into slices?</b></summary>
 
 A big branch gets a big review: findings pile up, each fix uncovers more, and it is unclear which part is at fault. Slices of a few hundred lines are reviewed against their own brief, so a problem is tied to one small branch, and independent slices are built at the same time. Slices merge into the feature's integration branch, so `BASE` never holds a half-built feature.
+</details>
+
+<details>
+<summary><b>How do I control how finely features are cut?</b></summary>
+
+With `SLICE_DEPTH` in the project's config: `off` does not slice at all, `coarse` makes 2-3 slices along big seams, `normal` is a contract slice, parallel slices and a wiring slice, `fine` is one behaviour per slice. For a single request you can tell the boss otherwise: "do this in one branch" or "cut this finer".
+</details>
+
+<details>
+<summary><b>Can I use leha-loop in one project only?</b></summary>
+
+Yes, that is the default: `leha-loop install-skill` in the project folder installs the skill there only. In every other project your agent works as usual.
 </details>
 
 <details>
@@ -204,13 +235,14 @@ Not supported. macOS and Linux only.
 
 ```text
 leha-loop/
-├── SKILL.md              # the boss playbook Claude Code loads
+├── SKILL.md              # the pointer skill that `install-skill` gives an agent
 ├── TASKS.md              # the durable task and feature contract
 ├── AGENTS.md             # for agents changing this repository: build, tests, code map
 ├── config.example.env    # per-project config template
-├── roles/                # rule templates compiled into the binary
+├── roles/                # the boss's playbook and the other roles, compiled into the binary
 ├── src/                  # the `leha-loop` CLI (Rust)
-└── tests/test_cli.py     # end-to-end tests of the built binary against a fake hc
+├── tests/test_cli.py     # end-to-end tests of the built binary against a fake hc
+└── tests/docker/         # the sandbox for trying it with real agents
 ```
 
 Working files (tasks, `state.json`, review reports, setup logs, layout backups) go to `~/.cache/leha-loop/<project>/`.

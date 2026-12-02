@@ -1,9 +1,10 @@
 #!/bin/bash
-# A real team in a disposable container: herdr-core, a Claude Boss, Claude workers, a Codex reviewer
-# and the leha-loop build from this checkout, working on a copy of tests/docker/toy.
+# A real team in a disposable Ubuntu container: herdr-core, a Claude Boss, Claude workers, a Codex
+# reviewer, and leha-loop installed from this checkout with `cargo install`, as on a new machine.
+# They work on a copy of tests/docker/toy, where the skill is installed for that project only.
 # Nothing here touches the host's Herdr core, its terminals or any real project.
 #
-# usage: tests/docker/run.sh up                 build, start the container, the core and the toy repo
+# usage: tests/docker/run.sh up                 start the container and its core, install leha-loop, make the toy repo
 #        tests/docker/run.sh boss [request.md]  start the Boss on a request (default: request.md here)
 #        tests/docker/run.sh sh <command...>    run a command in the container, in the toy repo
 #        tests/docker/run.sh screen [name] [n]  an agent's screen (default: boss, 40 lines)
@@ -22,13 +23,14 @@ BOSS_MODEL=${LEHA_BOSS_MODEL:-claude-opus-5-5}
 WORKER_MODEL=${LEHA_WORKER_MODEL:-claude-sonnet-5-5}
 TOY=/home/agent/work/toy
 inbox() { docker exec -u agent -w "$TOY" "$NAME" "$@"; }
+# Remove the sandbox home; anything Docker created there as root is removed through Docker.
+wipe() { rm -rf "$BOX" 2>/dev/null || { docker run --rm -u root -v "$BOX:/box" leha-loop-sandbox:ubuntu sh -c 'rm -rf /box/* /box/.[!.]*' && rm -rf "$BOX"; }; }
 
 case ${1:-} in
 up)
-  (cd "$ROOT" && cargo build --release)
-  docker build -q -t leha-loop-sandbox "$HERE" >/dev/null
+  docker build -q -t leha-loop-sandbox:ubuntu "$HERE" >/dev/null
   docker rm -f "$NAME" >/dev/null 2>&1 || true
-  rm -rf "$BOX"; mkdir -p "$BOX/home"/{.claude,.codex,.config/leha-loop,work}; chmod 700 "$BOX"
+  wipe; mkdir -p "$BOX/home"/{.claude,.codex,.config/leha-loop,work}; chmod 700 "$BOX"
   hc_bin=$(readlink -f "$(command -v hc)"); claude_bin=$(readlink -f "$HOME/.local/bin/claude"); codex_bin=$(mise which codex 2>/dev/null || command -v codex)
   # Access tokens only: a blank refresh token fails closed instead of rotating the host's.
   python3 - "$BOX/home" <<'PY'
@@ -56,7 +58,7 @@ BASE=main
 PREFIX="toy-"
 MAX_REVIEW_ROUNDS=3
 MAX_PARALLEL_WORKERS=3
-MAX_SLICE_LINES=150
+SLICE_DEPTH=fine
 DEV_CMD=()
 WORKER_PORTS=3900-3949
 WORKER_CMD=(claude --model $WORKER_MODEL --effort medium --dangerously-skip-permissions)
@@ -75,12 +77,13 @@ NOTES
   proxy=(); for v in HTTPS_PROXY HTTP_PROXY NO_PROXY https_proxy http_proxy no_proxy ALL_PROXY; do [ -n "${!v:-}" ] && proxy+=(-e "$v"); done
   # Host network: the agents reach their APIs the same way the host does (a local proxy included).
   docker run -d --name "$NAME" --network host "${proxy[@]}" \
-    -v "$BOX/home:/home/agent" -v "$hc_bin:/opt/tools/hc:ro" -v "$claude_bin:/opt/tools/claude:ro" -v "$codex_bin:/opt/tools/codex:ro" \
-    -v "$ROOT/target/release/leha-loop:/opt/tools/leha-loop:ro" -v "$ROOT/SKILL.md:/home/agent/.claude/skills/leha-loop/SKILL.md:ro" \
-    -v "$ROOT/TASKS.md:/home/agent/.claude/skills/leha-loop/TASKS.md:ro" -v "$ROOT/config.example.env:/home/agent/.claude/skills/leha-loop/config.example.env:ro" \
-    leha-loop-sandbox /opt/tools/hc serve >/dev/null
+    -v "$BOX/home:/home/agent" -v "$hc_bin:/opt/tools/hc:ro" -v "$claude_bin:/opt/tools/claude:ro" -v "$(dirname "$(dirname "$codex_bin")"):/opt/codex:ro" \
+    -v "$ROOT:/src/leha-loop:ro" \
+    leha-loop-sandbox:ubuntu /opt/tools/hc serve >/dev/null
   sleep 1
-  inbox bash -c 'git init -q -b main && git config user.name "Sandbox" && git config user.email sandbox@example.invalid && git add -A && git commit -qm "paykit: alfa provider" && python3 -m unittest discover -s tests 2>&1 | tail -1'
+  # Install the way a user would; the read-only source needs its build directory elsewhere.
+  docker exec -u agent -e CARGO_TARGET_DIR=/home/agent/.cache/leha-build "$NAME" cargo install -q --locked --path /src/leha-loop
+    inbox bash -c 'git init -q -b main && git config user.name "Sandbox" && git config user.email sandbox@example.invalid && git add -A && git commit -qm "paykit: alfa provider" && leha-loop install-skill >/dev/null && python3 -m unittest discover -s tests 2>&1 | tail -1'
   inbox hc server status >/dev/null && echo "sandbox $NAME is up: core running, toy repo at $TOY, home in $BOX/home"
   ;;
 boss)
@@ -95,7 +98,7 @@ result)
   inbox bash -c 'echo "== git log main"; git log --oneline --graph -25 main; echo; echo "== branches"; git branch -a; echo; echo "== tasks"; leha-loop task list | grep -E "\"(id|branch|base|state)\"|lines" ; echo; echo "== features"; leha-loop feature list | grep -E "\"(feature|phase|merge)\""; echo; echo "== checks on main"; python3 -m unittest discover -s tests 2>&1 | tail -3; echo; echo "== RESULT.md"; cat /home/agent/work/RESULT.md 2>/dev/null || echo "(not written)"'
   ;;
 down)
-  docker rm -f "$NAME" >/dev/null 2>&1 || true; rm -rf "$BOX"; echo "sandbox removed"
+  docker rm -f "$NAME" >/dev/null 2>&1 || true; wipe; echo "sandbox removed"
   ;;
 *) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

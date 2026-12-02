@@ -376,8 +376,49 @@ class TaskTests(unittest.TestCase):
         for call in runs:self.assertIn('--no-parent',call);self.assertIn('--keep',call);self.assertNotIn('--parent',call)
         self.assertEqual([t['name'] for t in self.layout()['spaces'][0]['tabs']],['merge','dev'])
         self.call(cmd='team-up');self.assertEqual(len(self.calls('run')),2)
+    def test_playbook_ships_with_the_program_and_the_skill_only_points_to_it(self):
+        def run(*a):return subprocess.run([BIN,*map(str,a)],cwd=self.root,env=self.env,text=True,capture_output=True)
+        boss=run('playbook');self.assertEqual(boss.returncode,0);self.assertIn('Slice every feature',boss.stdout);self.assertNotIn('$F/',boss.stdout)
+        self.assertIn('Durable tasks',run('playbook','tasks').stdout);self.assertIn('WORKER_CMD=',run('playbook','config').stdout);self.assertNotEqual(run('playbook','nope').returncode,0)
+        skills=self.root/'agent-skills';r=run('install-skill',skills);self.assertEqual(r.returncode,0,r.stderr)
+        stub=(skills/'SKILL.md').read_text();self.assertIn('name: leha-loop',stub);self.assertIn('leha-loop playbook',stub);self.assertNotIn('Slice every feature',stub)
+        self.assertIn('already up to date',run('install-skill',skills).stdout)
+        (skills/'SKILL.md').write_text('---\nname: something-else\n---\n');self.assertNotEqual(run('install-skill',skills).returncode,0)
+        self.assertEqual(run('install-skill','--force',skills).returncode,0);self.assertEqual((skills/'SKILL.md').read_text(),stub)
+        r=run('install-skill','claude');self.assertEqual(r.returncode,0,r.stderr);self.assertEqual((self.home/'.claude/skills/leha-loop/SKILL.md').read_text(),stub)
+        self.assertNotEqual(run('install-skill').returncode,0)  # outside a repository there is no project to install into
+    def test_skill_is_installed_into_one_project_without_touching_its_history(self):
+        r=self.call(cmd='install-skill');self.assertIn('other projects are not affected',r.stdout)
+        skill=self.repo/'.claude/skills/leha-loop/SKILL.md';self.assertIn('leha-loop playbook',skill.read_text())
+        self.assertFalse((self.home/'.claude/skills').exists());self.assertEqual(self.git('status','--porcelain'),'')
+        self.call(cmd='install-skill');self.assertEqual((self.repo/'.git/info/exclude').read_text().count('leha-loop'),1)
+        t=self.launch(self.add());self.assertFalse((Path(t['worktree'])/'.claude').exists())
+        self.call('--remove',cmd='install-skill');self.assertFalse(skill.exists());self.assertIn('no leha-loop skill',self.call('--remove',cmd='install-skill').stdout)
+    def test_review_without_a_verdict_is_not_a_round_and_any_reviewer_program_works(self):
+        conf=self.home/'.config/leha-loop/fixture.env';conf.write_text(conf.read_text()+'MAX_REVIEW_ROUNDS=1\nREVIEWER_MODEL=none\nREVIEWER_CMD=(other-reviewer --flag)\n')
+        t=self.ready();self.call('feature',cmd='review');call=self.calls('run')[-1]
+        self.assertEqual(call[call.index('other-reviewer'):-1],['other-reviewer','--flag']);self.assertNotIn('--add-dir',call);self.assertIn('Review the branch feature',call[-1])
+        # the reviewer died without a report: the retry is still round 1, within the limit of 1
+        self.assertIn('round 1',self.call('feature',cmd='review-ok').stdout);self.call('feature',cmd='review')
+        head=self.git('rev-parse','HEAD',where=t['worktree']);(self.home/'.cache/leha-loop/fixture/reviews/review-feature.md').write_text('feature@'+head+': CHANGES REQUESTED — x\n')
+        r=self.call('feature',cmd='review-ok',ok=False);self.assertEqual(r.returncode,3);self.assertIn('round 2',r.stderr)
+    def test_brief_of_an_unstarted_task_can_be_replaced(self):
+        a=self.add('one');b=self.add('two','b.txt',[a]);new=self.root/'new.md';new.write_text('Clearer brief.')
+        self.cli('brief',b,'--file',new);self.assertEqual(Path(self.task(b)['brief']).read_text(),'Clearer brief.')
+        self.launch(a);r=self.call('brief',a,'--file',new,ok=False);self.assertIn('leha-loop send',r.stderr)
+    def test_role_names_work_with_and_without_the_suffix(self):
+        for name in ['slice-worker','slice-worker.md','boss']:
+            self.assertEqual(subprocess.run([BIN,'roles',name],env=self.env,capture_output=True).returncode,0,name)
+    def test_slice_depth_is_a_project_setting(self):
+        self.assertIn('Slicing: normal',self.call(cmd='status').stdout);self.assertIn('400 changed lines',self.call(cmd='status').stdout)
+        out=self.call(cmd='status',env={'SLICE_DEPTH':'fine'}).stdout;self.assertIn('Slicing: fine',out);self.assertIn('150 changed lines',out)
+        out=self.call(cmd='status',env={'SLICE_DEPTH':'coarse','MAX_SLICE_LINES':'1000'}).stdout;self.assertIn('Slicing: coarse',out);self.assertIn('1000 changed lines',out)
+        self.assertIn('no size warning',self.call(cmd='status',env={'SLICE_DEPTH':'off'}).stdout)
+        self.assertIn('SLICE_DEPTH must be one of',self.call(cmd='status',env={'SLICE_DEPTH':'deep'},ok=False).stderr)
+        self.env['SLICE_DEPTH']='fine';self.feature();t=self.launch(self.slice('sber-client'));self.assertIn('about 150 changed lines',self.calls('run')[0][-1])
+        self.change(t,body='x\n'*200);self.assertEqual(self.report_as(t,'ready_for_review')['size']['limit'],150)
     def test_every_command_explains_itself(self):
-        for cmd in ['task','feature','merge','review','verdict','watch','babysit','mkworker','cleanup-worker','review-ok','wait-review','send','status','team-up','restart-dev','layout']:
+        for cmd in ['task','feature','merge','review','verdict','watch','babysit','mkworker','cleanup-worker','review-ok','wait-review','send','status','team-up','restart-dev','layout','playbook','install-skill','roles']:
             r=subprocess.run([BIN,cmd,'--help'],cwd=self.root,env=self.env,text=True,capture_output=True)
             self.assertEqual(r.returncode,0,cmd);self.assertIn('leha-loop '+cmd,r.stdout)
         r=subprocess.run([BIN,'nonsense'],cwd=self.repo,env=self.env,text=True,capture_output=True);self.assertEqual(r.returncode,2);self.assertIn('unknown command',r.stderr)
