@@ -1,0 +1,16 @@
+[package]
+name = "leha-loop"
+version = "0.2.0"
+edition = "2024"
+description = "Feature boss for git projects on Herdr: workers in worktrees, sliced features, cross-model review, gated merges"
+license = "MIT"
+repository = "https://github.com/alexzomai/leha-loop"
+
+[dependencies]
+regex = "1"
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.10"
+
+[profile.release]
+lto = true
+strip = true

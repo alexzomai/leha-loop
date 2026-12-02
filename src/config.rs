@@ -1,0 +1,177 @@
+//! Project discovery and config. The config stays a bash file in the user's own folder
+//! (`~/.config/leha-loop/<project>.env`), so existing projects keep working unchanged.
+use crate::bail;
+use crate::util::*;
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+pub struct Ctx {
+    pub exe: String,
+    pub repo: PathBuf,
+    pub proj: String,
+    pub conf: Option<PathBuf>,
+    pub notes_file: PathBuf,
+    pub base: String,
+    pub prefix: String,
+    pub wt_root: PathBuf,
+    pub state: PathBuf,
+    pub state_file: PathBuf,
+    pub reviews: PathBuf,
+    pub task_home: PathBuf,
+    pub features_file: PathBuf,
+    pub max_review_rounds: i64,
+    pub max_parallel: i64,
+    pub max_slice_lines: i64,
+    pub merge_tab: String,
+    pub dev_tab: String,
+    pub dev_name: String,
+    pub dev_port: String,
+    pub dev_cmd: Vec<String>,
+    pub worker_ports: String,
+    pub worker_cmd: Vec<String>,
+    pub merger_cmd: Vec<String>,
+    pub reviewer_cmd: Vec<String>,
+    pub reviewer_model: String,
+    pub copy: Vec<String>,
+    pub wt_setup: String,
+    pub merger_reset: String,
+    /// The Boss terminal this command runs in, if any. Never guessed from focus.
+    pub boss: Option<String>,
+}
+
+// Sources the config (it is bash: arrays in parentheses) and prints what it set, NUL-separated.
+// Variables already in the environment show through, exactly as when the scripts sourced it.
+const DUMP: &str = r#"
+[ -n "$1" ] && . "$1"
+for v in REPO_PATH BASE PREFIX WT_ROOT REVIEWS MAX_REVIEW_ROUNDS MERGE_TAB DEV_TAB DEV_NAME DEV_PORT WORKER_PORTS REVIEWER_MODEL WT_SETUP MERGER_RESET NOTES_FILE MAX_PARALLEL_WORKERS MAX_SLICE_LINES FB_TASK_HOME; do
+  eval "[ \"\${$v+x}\" ]" && eval "printf 'S\\0%s\\0%s\\0' \"$v\" \"\${$v}\""
+done
+for v in WORKER_CMD MERGER_CMD REVIEWER_CMD DEV_CMD COPY; do
+  eval "n=\${#$v[@]}"; printf 'A\0%s\0%s\0' "$v" "$n"
+  [ "$n" -gt 0 ] && eval "printf '%s\\0' \"\${$v[@]}\""
+done
+exit 0
+"#;
+
+pub fn load() -> Res<Ctx> {
+    let repo = match env("FB_REPO") {
+        Some(r) => r,
+        None => run(&["git", "worktree", "list", "--porcelain"])
+            .ok()
+            .and_then(|o| o.out.lines().next().and_then(|l| l.strip_prefix("worktree ")).map(String::from))
+            .unwrap_or_default(),
+    };
+    if repo.is_empty() {
+        bail!("run it from the project's git repository (or set FB_REPO)");
+    }
+    let repo = PathBuf::from(repo);
+    // FB_PROJ separates two repositories that have the same folder name.
+    let proj = env("FB_PROJ").unwrap_or_else(|| repo.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+    // The config is bash and gets executed, so it is read only from the user's own folder,
+    // never from the repository (a cloned repo must not be able to run code through it).
+    let conf = home().join(".config/leha-loop").join(format!("{proj}.env"));
+    let conf = conf.is_file().then_some(conf);
+    let arg = conf.as_ref().map(|c| show(c)).unwrap_or_default();
+    let o = run(&["bash", "-c", DUMP, "leha-loop-config", &arg])?;
+    if !o.ok() {
+        bail!("cannot read the project config {arg}: {}", o.err.trim());
+    }
+    let mut scalars: HashMap<String, String> = HashMap::new();
+    let mut arrays: HashMap<String, Vec<String>> = HashMap::new();
+    let mut it = o.out.split('\0');
+    while let Some(kind) = it.next() {
+        match kind {
+            "S" => {
+                let k = it.next().unwrap_or("").to_string();
+                scalars.insert(k, it.next().unwrap_or("").to_string());
+            }
+            "A" => {
+                let k = it.next().unwrap_or("").to_string();
+                let n: usize = it.next().unwrap_or("0").parse().unwrap_or(0);
+                arrays.insert(k, (0..n).map(|_| it.next().unwrap_or("").to_string()).collect());
+            }
+            _ => {}
+        }
+    }
+    let set = |k: &str| scalars.get(k).cloned();
+    let get = |k: &str, d: &str| scalars.get(k).filter(|v| !v.is_empty()).cloned().unwrap_or_else(|| d.to_string());
+    let arr = |k: &str| arrays.get(k).cloned().unwrap_or_default();
+    let num = |k: &str, d: i64| -> Res<i64> {
+        get(k, &d.to_string()).parse::<i64>().map_err(|_| fail(format!("{k} must be a number")))
+    };
+
+    if let Some(path) = set("REPO_PATH").filter(|v| !v.is_empty())
+        && path != repo {
+            bail!("{arg} belongs to {path}, not {}. Set FB_PROJ=<other-name> for this repository.", show(&repo));
+        }
+    let cfg = home().join(".config/leha-loop");
+    let state = home().join(".cache/leha-loop").join(&proj);
+    let reviews = PathBuf::from(get("REVIEWS", &show(&state.join("reviews"))));
+    let task_home = PathBuf::from(get("FB_TASK_HOME", &show(&home().join(".local/share/leha-loop").join(&proj))));
+    let prefix = set("PREFIX").unwrap_or_else(|| format!("{proj}-")); // an explicitly empty prefix is kept
+    let mut worker_cmd = arr("WORKER_CMD");
+    if worker_cmd.is_empty() {
+        worker_cmd = ["claude", "--model", "claude-opus-5-5", "--effort", "medium", "--permission-mode", "auto"].map(String::from).to_vec();
+    }
+    let mut merger_cmd = arr("MERGER_CMD");
+    if merger_cmd.is_empty() {
+        merger_cmd = worker_cmd.clone();
+    }
+    // Reviewer: a new Codex for every review; `review` adds the model (REVIEWER_MODEL)
+    let mut reviewer_cmd = arr("REVIEWER_CMD");
+    if reviewer_cmd.is_empty() {
+        reviewer_cmd = ["codex", "--no-daemon", "-s", "workspace-write", "-a", "never"].map(String::from).to_vec();
+    }
+    let mut copy = arr("COPY");
+    if copy.is_empty() {
+        copy = ["node_modules", ".env", ".env.local"].map(String::from).to_vec();
+    }
+    let ctx = Ctx {
+        exe: std::env::current_exe().map(|p| show(&p)).unwrap_or_else(|_| "leha-loop".into()),
+        notes_file: PathBuf::from(get("NOTES_FILE", &show(&cfg.join(format!("{proj}.notes.md"))))),
+        base: get("BASE", "main"),
+        dev_name: get("DEV_NAME", &format!("{prefix}dev")),
+        wt_root: PathBuf::from(get("WT_ROOT", &show(&home().join(".herdr/worktrees").join(&proj)))),
+        state_file: state.join("state.json"),
+        features_file: task_home.join("features.json"),
+        max_review_rounds: num("MAX_REVIEW_ROUNDS", 3)?,
+        max_parallel: num("MAX_PARALLEL_WORKERS", 3)?,
+        // Changed lines per branch before the Boss is warned to split it (0: no warning)
+        max_slice_lines: num("MAX_SLICE_LINES", 400)?,
+        merge_tab: get("MERGE_TAB", "merge"),
+        dev_tab: get("DEV_TAB", "dev"),
+        dev_port: get("DEV_PORT", ""),
+        dev_cmd: arr("DEV_CMD"),
+        worker_ports: get("WORKER_PORTS", "3100-3199"),
+        reviewer_model: get("REVIEWER_MODEL", "latest-sol"),
+        wt_setup: get("WT_SETUP", ""),
+        // Slash command that gives the merger a fresh context before each merge (empty: keep the context)
+        merger_reset: set("MERGER_RESET").unwrap_or_else(|| "/clear".into()),
+        boss: env("HC_TERMINAL_ID"),
+        repo, proj, conf, prefix, state, reviews, task_home, worker_cmd, merger_cmd, reviewer_cmd, copy,
+    };
+    if ctx.max_parallel < 1 {
+        bail!("MAX_PARALLEL_WORKERS must be positive");
+    }
+    std::fs::create_dir_all(&ctx.state)?;
+    std::fs::create_dir_all(&ctx.reviews)?;
+    crate::state::init(&ctx.state_file).map_err(|_| fail("cannot initialize runtime state safely"))?;
+    Ok(ctx)
+}
+
+impl Ctx {
+    /// The Boss's space in the Herdr app, from its own terminal's labels. Without a Boss terminal
+    /// we do not guess: another terminal's space would get our tabs.
+    pub fn space(&self) -> String {
+        self.boss.as_deref().and_then(hc_get).map(|v| label_of(&v, "herdr.space")).unwrap_or_default()
+    }
+    pub fn merger(&self) -> String {
+        format!("{}merger", self.prefix)
+    }
+    pub fn sent_file(&self, terminal: &str) -> PathBuf {
+        self.state.join(format!("sent-{terminal}"))
+    }
+    pub fn report_file(&self, branch: &str) -> PathBuf {
+        self.reviews.join(format!("review-{branch}.md"))
+    }
+}
