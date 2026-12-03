@@ -81,14 +81,20 @@ with open(root/'hc.lock','a') as lock:
 '''
 
 
+class Conf:
+    """The fixture project's .lexa-flow/config.env. A change is approved at once unless the test says otherwise."""
+    def __init__(self,test):self.test=test;self.path=test.repo/'.lexa-flow/config.env'
+    def read_text(self):return self.path.read_text()
+    def write_text(self,text,trust=True):
+        self.path.parent.mkdir(exist_ok=True);self.path.write_text(text)
+        if trust:subprocess.run([BIN,'trust'],cwd=self.test.repo,env=self.test.env,check=True,capture_output=True)
+
 class TaskTests(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory(prefix='lexa-tasks-')
         self.root=Path(self.tmp.name); self.repo=self.root/'repo'; self.repo.mkdir()
         self.home=self.root/'home'; self.home.mkdir()
         (self.root/'bin').mkdir(); (self.root/'bin/hc').write_text(HC); (self.root/'bin/hc').chmod(0o755)
-        conf=self.home/'.config/lexa-flow';conf.mkdir(parents=True)
-        (conf/'fixture.env').write_text('WORKER_CMD=(fixture-worker --model fixture)\nMERGER_RESET=""\nWORKER_PORTS=4100-4120\nPREFIX=fixture-\n')
         self.env={k:v for k,v in os.environ.items() if not k.startswith(('FB_','LEXA_','HC_'))}
         self.env.update(HOME=str(self.home),FIXTURE=str(self.root),FB_REPO=str(self.repo),FB_PROJ='fixture',FB_TASK_HOME=str(self.root/'durable'),
             HC_TERMINAL_ID='boss',MAX_PARALLEL_WORKERS='2',LEXA_FLOW_NO_TRUST='1',PATH=str(self.root/'bin')+':/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin',
@@ -97,6 +103,9 @@ class TaskTests(unittest.TestCase):
         self.git('init','-q','-b','main')
         for name in ['a.txt','b.txt','c.txt']:(self.repo/name).write_text('base\n')
         self.git('add','.');self.git('-c','commit.gpgsign=false','commit','-qm','base')
+        # The project's config lives in the repository and is approved, as after the Boss's own edit.
+        self.conf=Conf(self);self.conf.write_text('WORKER_CMD=(fixture-worker --model fixture)\nMERGER_RESET=""\nWORKER_PORTS=4100-4120\nPREFIX=fixture-\n')
+        self.local=self.repo/'.lexa-flow/local'
         self.brief=self.root/'brief.md';self.brief.write_text('Fixture bounded task; no secrets.')
         self.report=self.root/'report.md';self.report.write_text('Fixture evidence and checks.')
     def tearDown(self):self.tmp.cleanup()
@@ -129,7 +138,7 @@ class TaskTests(unittest.TestCase):
     def approve(self,t):
         self.report_as(t,'ready_for_review')
         head=self.git('rev-parse','HEAD',where=t['worktree'])
-        review=self.home/'.cache/lexa-flow/fixture/reviews'/('review-'+t['branch']+'.md')
+        review=self.local/'reviews'/('review-'+t['branch']+'.md')
         review.write_text(t['branch']+'@'+head+': APPROVED — fixture\n')
         self.report_as(t,'approved');return head
     def layout(self):return json.loads((self.root/'layout.json').read_text())['value']
@@ -147,7 +156,7 @@ class TaskTests(unittest.TestCase):
         self.assertEqual(call[call.index('--parent')+1],'boss');self.assertIn('--keep',call);self.assertIn('--outlive-parent',call)
         self.assertIn('lexa.task='+t['id'],call);self.assertIn('lexa.project=fixture',call);self.assertEqual(t['state'],'working')
         self.assertIn('FB_PROJ=fixture',call);self.assertIn('FB_REPO='+str(self.repo),call);self.assertIn('FB_TASK_HOME='+str(self.root/'durable'),call)
-        runtime=json.loads((self.home/'.cache/lexa-flow/fixture/state.json').read_text())
+        runtime=json.loads((self.local/'state.json').read_text())
         self.assertEqual(runtime['feature']['task_id'],t['id']);self.assertEqual(call[call.index('--cwd')+1],t['worktree']);self.assertEqual(runtime['feature']['parent'],'boss')
         space=self.layout()['spaces'][-1];self.assertEqual(space['folder'],t['worktree'])
         self.assertTrue(any('herdr.space='+space['id'] in c for c in self.calls('label')))
@@ -235,15 +244,15 @@ class TaskTests(unittest.TestCase):
     def test_legacy_worker_can_be_adopted_without_restarting_it(self):
         wt=self.root/'legacy';self.git('worktree','add','-qb','legacy',str(wt),'main')
         db=self.db();db['legacy-worker']={'address':'legacy-worker','name':'legacy-worker','parent':'boss','state':'live','status':{'state':'idle','app':'claude-code'},'labels':{}};self.db(db)
-        self.cli('list');runtime=self.home/'.cache/lexa-flow/fixture/state.json'
+        self.cli('list');runtime=self.local/'state.json'
         runtime.write_text(json.dumps({'legacy':{'worker':'legacy-worker','term':'legacy-worker','parent':'boss','wt':str(wt),'port':'4110','phase':'working','task':str(self.brief)}}))
         key=self.add();self.cli('start',key);self.assertFalse(self.calls('run'))
         adopted=self.cli('adopt','legacy','--owns','b.txt');self.assertEqual(adopted['terminal'],'legacy-worker');self.assertFalse(self.calls('run'))
         self.cli('schedule');self.assertEqual(len(self.calls('run')),1)
     def test_cache_loss_does_not_lose_registry(self):
-        t=self.launch(self.add());shutil.rmtree(self.home/'.cache/lexa-flow');self.assertEqual(self.task(t['id'])['terminal'],t['terminal'])
+        t=self.launch(self.add());shutil.rmtree(self.local);self.assertEqual(self.task(t['id'])['terminal'],t['terminal'])
     def test_cache_loss_does_not_reuse_another_tasks_reserved_port(self):
-        a=self.launch(self.add('one'));shutil.rmtree(self.home/'.cache/lexa-flow')
+        a=self.launch(self.add('one'));shutil.rmtree(self.local)
         b=self.launch(self.add('two','b.txt'));self.assertNotEqual(a['port'],b['port'])
     def test_failed_live_worker_keeps_ownership_until_explicit_resolution(self):
         t=self.launch(self.add());self.report_as(t,'failed');self.call('cancel',t['id'],ok=False)
@@ -265,7 +274,7 @@ class TaskTests(unittest.TestCase):
     def test_revoked_review_cannot_be_accepted_after_merge(self):
         t=self.launch(self.add());head=self.change(t);self.approve(t)
         self.git('-c','commit.gpgsign=false','merge','--no-ff','-m','fixture merge','feature')
-        (self.home/'.cache/lexa-flow/fixture/reviews/review-feature.md').write_text('feature@'+head+': CHANGES REQUESTED — revoked\n')
+        (self.local/'reviews/review-feature.md').write_text('feature@'+head+': CHANGES REQUESTED — revoked\n')
         self.call('accept',t['id'],ok=False);self.assertEqual(self.task(t['id'])['state'],'approved')
     def test_kept_shell_can_resume_but_unknown_live_program_cannot(self):
         t=self.launch(self.add());db=self.db();db[t['terminal']].update(status=None,argv=['/bin/bash']);self.db(db)
@@ -310,7 +319,7 @@ class TaskTests(unittest.TestCase):
         wt=self.feature();(wt/'plan.txt').write_text('plan\n');self.git('add','.',where=wt);self.git('-c','commit.gpgsign=false','commit','-qm','plan',where=wt)
         t=self.launch(self.slice('sber-client'));self.assertEqual(t['base'],'sber');self.assertEqual(t['into'],'sber')
         self.assertEqual(self.git('rev-parse','HEAD',where=t['worktree']),self.git('rev-parse','sber'));self.assertNotEqual(self.git('rev-parse','sber'),self.git('rev-parse','main'))
-        runtime=json.loads((self.home/'.cache/lexa-flow/fixture/state.json').read_text());self.assertEqual(runtime['sber-client']['base'],'sber')
+        runtime=json.loads((self.local/'state.json').read_text());self.assertEqual(runtime['sber-client']['base'],'sber')
         prompt=self.calls('run')[0][-1];self.assertIn('one slice of the feature sber',prompt);self.assertIn('base sber',prompt)
     def test_slices_merge_into_the_feature_and_release_dependent_slices_there(self):
         wt=self.feature();a=self.slice('sber-client');b=self.slice('sber-wire','b.txt',[a]);self.cli('start',b)
@@ -391,11 +400,11 @@ class TaskTests(unittest.TestCase):
         new=[k for k,v in self.db().items() if v['name']=='fixture-review-feature'];self.assertEqual(len(new),1)
         panes=self.panes(self.layout());self.assertIn(self.db()[new[0]]['address'],panes);self.assertEqual(len(panes),2);self.assertTrue(self.calls('kill'))
     def test_dead_or_unknown_worker_keeps_the_previous_reviewer_and_report(self):
-        t=self.ready();report=self.home/'.cache/lexa-flow/fixture/reviews/review-feature.md';report.write_text('Keep this report')
+        t=self.ready();report=self.local/'reviews/review-feature.md';report.write_text('Keep this report')
         self.finish_terminal(t);runs=len(self.calls('run'));self.call('feature',cmd='review',ok=False)
         self.assertEqual(report.read_text(),'Keep this report');self.assertEqual(len(self.calls('run')),runs);self.assertFalse(self.calls('kill'));self.assertFalse(self.calls('rm'))
     def test_merger_and_dev_server_are_independent_terminals(self):
-        conf=self.home/'.config/lexa-flow/fixture.env';conf.write_text(conf.read_text()+'DEV_CMD=(fixture-dev --port 1)\n')
+        conf=self.conf;conf.write_text(conf.read_text()+'DEV_CMD=(fixture-dev --port 1)\n')
         self.call(cmd='team-up');runs=self.calls('run');self.assertEqual(len(runs),2)
         for call in runs:self.assertIn('--no-parent',call);self.assertIn('--keep',call);self.assertNotIn('--parent',call)
         self.assertEqual([t['name'] for t in self.layout()['spaces'][0]['tabs']],['merge','dev'])
@@ -414,17 +423,17 @@ class TaskTests(unittest.TestCase):
     def test_skill_is_installed_into_one_project_without_touching_its_history(self):
         r=self.call(cmd='install-skill');self.assertIn('other projects are not affected',r.stdout)
         skill=self.repo/'.claude/skills/lexa-flow/SKILL.md';self.assertIn('lf playbook',skill.read_text())
-        self.assertFalse((self.home/'.claude/skills').exists());self.assertEqual(self.git('status','--porcelain'),'')
+        self.assertFalse((self.home/'.claude/skills').exists());self.assertEqual(self.git('status','--porcelain'),'?? .lexa-flow/')   # the project's config, not the skill
         self.call(cmd='install-skill');self.assertEqual((self.repo/'.git/info/exclude').read_text().count('lexa-flow'),1)
         t=self.launch(self.add());self.assertFalse((Path(t['worktree'])/'.claude').exists())
         self.call('--remove',cmd='install-skill');self.assertFalse(skill.exists());self.assertIn('no lexa-flow skill',self.call('--remove',cmd='install-skill').stdout)
     def test_review_without_a_verdict_is_not_a_round_and_any_reviewer_program_works(self):
-        conf=self.home/'.config/lexa-flow/fixture.env';conf.write_text(conf.read_text()+'MAX_REVIEW_ROUNDS=1\nREVIEWER_MODEL=none\nREVIEWER_CMD=(other-reviewer --flag)\n')
+        conf=self.conf;conf.write_text(conf.read_text()+'MAX_REVIEW_ROUNDS=1\nREVIEWER_MODEL=none\nREVIEWER_CMD=(other-reviewer --flag)\n')
         t=self.ready();self.call('feature',cmd='review');call=self.calls('run')[-1]
         self.assertEqual(call[call.index('other-reviewer'):-1],['other-reviewer','--flag']);self.assertNotIn('--add-dir',call);self.assertIn('Review the branch feature',call[-1])
         # the reviewer died without a report: the retry is still round 1, within the limit of 1
         out=self.call('feature',cmd='review-ok').stdout;self.assertIn('round 1',out);self.assertIn('lf babysit w-feature',out);self.call('feature',cmd='review')
-        head=self.git('rev-parse','HEAD',where=t['worktree']);(self.home/'.cache/lexa-flow/fixture/reviews/review-feature.md').write_text('feature@'+head+': CHANGES REQUESTED — x\n')
+        head=self.git('rev-parse','HEAD',where=t['worktree']);(self.local/'reviews/review-feature.md').write_text('feature@'+head+': CHANGES REQUESTED — x\n')
         r=self.call('feature',cmd='review-ok',ok=False);self.assertEqual(r.returncode,3);self.assertIn('round 2',r.stderr)
     def test_brief_of_an_unstarted_task_can_be_replaced(self):
         a=self.add('one');b=self.add('two','b.txt',[a]);new=self.root/'new.md';new.write_text('Clearer brief.')
@@ -442,7 +451,7 @@ class TaskTests(unittest.TestCase):
         self.env['SLICE_DEPTH']='fine';self.feature();t=self.launch(self.slice('sber-client'));self.assertIn('about 150 changed lines',self.calls('run')[0][-1])
         self.change(t,body='x\n'*200);self.assertEqual(self.report_as(t,'ready_for_review')['size']['limit'],150)
     def test_any_agent_program_can_play_each_role(self):
-        conf=self.home/'.config/lexa-flow/fixture.env';base=conf.read_text()
+        conf=self.conf;base=conf.read_text()
         def review(extra):
             conf.write_text(base+extra);t=self.ready() if not hasattr(self,'_t') else self._t;self._t=t
             self.call('feature',cmd='review-ok');self.call('feature',cmd='review');c=self.calls('run')[-1];return c[c.index('env')+4:]
@@ -469,7 +478,7 @@ class TaskTests(unittest.TestCase):
         self.assertIn('no watchdog is running',self.call('--stop',cmd='watch').stdout)
         w=subprocess.Popen([BIN,'watch'],cwd=self.repo,env=self.env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         for _ in range(50):
-            if (self.home/'.cache/lexa-flow/fixture/watch.pid').exists():break
+            if (self.local/'watch.pid').exists():break
             time.sleep(0.1)
         self.assertIn('watchdog stopped',self.call('--stop',cmd='watch').stdout);self.assertEqual(w.wait(timeout=5),0,'a stopped watchdog is not a failed command')
         time.sleep(1)  # a fake hc the watchdog had just started may still be writing its call log
@@ -486,7 +495,7 @@ class TaskTests(unittest.TestCase):
         t=self.ready();self.call('feature',cmd='review');return t,'fixture-review-feature'
     def write_review(self,t,verdict):
         head=self.git('rev-parse','HEAD',where=t['worktree'])
-        (self.home/'.cache/lexa-flow/fixture/reviews/review-feature.md').write_text('feature@'+head+': '+verdict+' — fixture\n');return head
+        (self.local/'reviews/review-feature.md').write_text('feature@'+head+': '+verdict+' — fixture\n');return head
 
     def test_trust_dialog_of_a_new_worktree_is_accepted_for_each_agent_program(self):
         del self.env['LEXA_FLOW_NO_TRUST'];self.env['LEXA_FLOW_TEST_FAST']='1';self.env['HC_NEW_STATUS']='blocked';self.env['MAX_PARALLEL_WORKERS']='4'
@@ -528,7 +537,7 @@ class TaskTests(unittest.TestCase):
     def test_project_kind_gives_each_role_its_hints_and_no_kind_gives_none(self):
         self.launch(self.add('plain'));self.assertNotIn('Hints for this kind of project',self.calls('run')[0][-1])
         self.assertIn('Kind: not set',self.call(cmd='status').stdout)
-        conf=self.home/'.config/lexa-flow/fixture.env';conf.write_text(conf.read_text()+'PROJECT_KIND=(web cli)\n')
+        conf=self.conf;conf.write_text(conf.read_text()+'PROJECT_KIND=(web cli)\n')
         self.assertIn('Kind: web, cli',self.call(cmd='status').stdout)
         t=self.launch(self.add('feature','b.txt'));prompt=self.calls('run')[1][-1]
         self.assertIn('## Hints for this kind of project (web, cli)',prompt);self.assertIn('not rules',prompt);self.assertIn('you decide',prompt)
@@ -540,20 +549,20 @@ class TaskTests(unittest.TestCase):
         # a scalar with spaces works too; the config can turn the hints off again
         conf.write_text(conf.read_text().replace('PROJECT_KIND=(web cli)','PROJECT_KIND="web  backend"'));self.assertIn('Kind: web, backend',self.call(cmd='status').stdout)
     def test_unknown_kind_is_refused_and_a_kind_of_your_own_works(self):
-        conf=self.home/'.config/lexa-flow/fixture.env';base=conf.read_text()
+        conf=self.conf;base=conf.read_text()
         conf.write_text(base+'PROJECT_KIND=(web gamedev)\n');r=self.run_cmd('status');self.assertNotEqual(r.returncode,0)
         self.assertIn('no hints for the kind "gamedev"',r.stderr);self.assertIn('web, backend, mobile, cli, library, data, desktop, infra, extension',r.stderr);self.assertIn('hints/gamedev.md',r.stderr)
         conf.write_text(base+'PROJECT_KIND=(../../etc)\n');self.assertNotEqual(self.run_cmd('status').returncode,0)
-        own=self.home/'.config/lexa-flow/hints';own.mkdir();(own/'gamedev.md').write_text('# gamedev — games\n\n- Keep the frame rate steady.\n')
+        own=self.home/'.config/lexa-flow/hints';own.mkdir(parents=True,exist_ok=True);(own/'gamedev.md').write_text('# gamedev — games\n\n- Keep the frame rate steady.\n')
         conf.write_text(base+'PROJECT_KIND=(gamedev)\n');out=self.call(cmd='hints').stdout;self.assertIn('gamedev',out);self.assertIn('your own',out);self.assertIn('games',out)
         t=self.launch(self.add());self.assertIn('### gamedev\n- Keep the frame rate steady.',self.calls('run')[0][-1])  # no role sections: the whole file
     def test_boss_edits_a_project_copy_of_the_hints(self):
-        conf=self.home/'.config/lexa-flow/fixture.env';conf.write_text(conf.read_text()+'PROJECT_KIND=(web)\n')
+        conf=self.conf;conf.write_text(conf.read_text()+'PROJECT_KIND=(web)\n')
         out=self.call(cmd='hints').stdout;self.assertIn('built in',out);self.assertIn('sites and web apps',out);self.assertIn('Other kinds:',out);self.assertIn('extension',out)
         show=self.call('show',cmd='hints').stdout;self.assertIn('## Boss',show);self.assertIn('## Reviewer',show);self.assertIn('hints copy',show)
         self.assertIn('## Worker',self.call('show','cli',cmd='hints').stdout)
         self.assertIn('uses the built in text unchanged',self.call('diff','web',cmd='hints').stdout)
-        copy=self.home/'.config/lexa-flow/hints/fixture/web.md';r=self.call('copy','web',cmd='hints');self.assertEqual(r.stdout.strip(),str(copy));self.assertIn('edit this copy',r.stderr);self.assertTrue(copy.is_file())
+        copy=self.repo/'.lexa-flow/hints/web.md';r=self.call('copy','web',cmd='hints');self.assertEqual(r.stdout.strip(),str(copy));self.assertIn('edit this copy',r.stderr);self.assertTrue(copy.is_file())
         self.assertIn('is the same as',self.call('diff','web',cmd='hints').stdout);r=self.call('copy','web',cmd='hints');self.assertEqual(r.stdout.strip(),str(copy));self.assertIn('already exists',r.stderr)
         text=copy.read_text().replace('- Look at the result in a real browser','- PROJECT RULE OF THUMB: desktop only, this is an internal tool. Look at the result in a real browser');copy.write_text(text)
         diff=self.call('diff','web',cmd='hints').stdout;self.assertIn('+- PROJECT RULE OF THUMB',diff);self.assertIn('-- Look at the result in a real browser',diff)
@@ -565,12 +574,12 @@ class TaskTests(unittest.TestCase):
         conf.write_text(conf.read_text().replace('PROJECT_KIND=(web)\n',''));self.assertIn('has no kind',self.call(cmd='hints').stdout)
         out=self.call('show',cmd='hints').stdout;self.assertIn('no PROJECT_KIND yet',out);self.assertIn('extension',out);self.assertIn('hints show <kind>',out)  # the first run asks before a kind is set
     def test_oversized_hints_are_reported_but_still_used(self):
-        conf=self.home/'.config/lexa-flow/fixture.env';conf.write_text(conf.read_text()+'PROJECT_KIND=(web)\nMAX_HINT_KB=1\n')
+        conf=self.conf;conf.write_text(conf.read_text()+'PROJECT_KIND=(web)\nMAX_HINT_KB=1\n')
         for out in (self.call(cmd='status').stdout,self.call(cmd='hints').stdout):
             self.assertIn('warning: the web hints (built in) are 2.5 KB, over MAX_HINT_KB=1',out);self.assertIn('hints copy web',out)
         r=self.call('start',self.add());self.assertIn('note: the web hints',r.stderr);self.assertIn('a phone width',self.calls('run')[0][-1])  # a warning, not a refusal
-        self.call('copy','web',cmd='hints');out=self.call(cmd='status').stdout;self.assertIn('shorten that file',out);self.assertIn('hints/fixture/web.md',out)
-        (self.home/'.config/lexa-flow/hints/fixture/web.md').write_text('# web — short\n\n## Worker\n- One hint.\n');self.assertNotIn('warning',self.call(cmd='status').stdout)
+        self.call('copy','web',cmd='hints');out=self.call(cmd='status').stdout;self.assertIn('shorten that file',out);self.assertIn('.lexa-flow/hints/web.md',out)
+        (self.repo/'.lexa-flow/hints/web.md').write_text('# web — short\n\n## Worker\n- One hint.\n');self.assertNotIn('warning',self.call(cmd='status').stdout)
         conf.write_text(conf.read_text().replace('MAX_HINT_KB=1','MAX_HINT_KB=0'));self.call('reset','web',cmd='hints');self.assertNotIn('warning',self.call(cmd='status').stdout)
     def test_output_cut_short_by_a_pipe_ends_quietly(self):
         self.launch(self.add())
@@ -603,7 +612,7 @@ class TaskTests(unittest.TestCase):
         r=subprocess.run([full,'status'],cwd=self.repo,env=self.env,capture_output=True,text=True);self.assertEqual(r.returncode,0,r.stderr);self.assertIn('Project: fixture',r.stdout)
         self.assertEqual(subprocess.run([full,'nope'],capture_output=True,text=True).returncode,2)
     def test_boss_keeps_lessons_and_removes_them(self):
-        file=self.home/'.config/lexa-flow/fixture.lessons.md'
+        file=self.repo/'.lexa-flow/lessons.md'
         out=self.call(cmd='lessons').stdout;self.assertIn('No lessons for fixture yet',out);self.assertIn('lf lessons add',out);self.assertFalse(file.exists())
         self.assertIn('Lessons: none yet',self.call(cmd='status').stdout)
         t=self.launch(self.add())
@@ -633,8 +642,8 @@ class TaskTests(unittest.TestCase):
         review=self.calls('run')[-1][-1];self.assertIn('the worker had this list',review);self.assertIn('- Retries with backoff live in net/retry.py; use it. (',review)
         self.assertNotIn('Lessons from earlier work',subprocess.run([BIN,'roles','merger.md'],cwd=self.repo,env=self.env,text=True,capture_output=True).stdout)
     def test_oversized_lessons_are_reported_but_still_used(self):
-        conf=self.home/'.config/lexa-flow/fixture.env';base=conf.read_text();conf.write_text(base+'MAX_LESSONS_KB=1\n')
-        file=self.home/'.config/lexa-flow/fixture.lessons.md';file.write_text(''.join('- Lesson number %d about a part of the project that is long enough to count.\n'%i for i in range(20)))
+        conf=self.conf;base=conf.read_text();conf.write_text(base+'MAX_LESSONS_KB=1\n')
+        file=self.repo/'.lexa-flow/lessons.md';file.write_text(''.join('- Lesson number %d about a part of the project that is long enough to count.\n'%i for i in range(20)))
         for cmd in ['status','lessons']:
             out=self.call(cmd=cmd).stdout;self.assertIn('over MAX_LESSONS_KB=1',out);self.assertIn('lf lessons rm <number>',out)
         r=self.call('start',self.add());self.assertIn('over MAX_LESSONS_KB=1',r.stderr);self.assertIn('- Lesson number 19 about',self.calls('run')[-1][-1])   # reported, never refused
@@ -642,7 +651,7 @@ class TaskTests(unittest.TestCase):
         other=self.root/'kept-elsewhere.md';other.write_text('- Kept elsewhere.\n');conf.write_text(base+'LESSONS_FILE='+str(other)+'\n');self.assertIn('1. Kept elsewhere.',self.call(cmd='lessons').stdout)
     def test_cleanup_reminds_of_lessons_after_several_review_rounds(self):
         wt=self.feature();t=self.launch(self.slice('sber-client'));self.change(t);self.land(t,wt)
-        state=self.home/'.cache/lexa-flow/fixture/state.json';data=json.loads(state.read_text());data['sber-client']['rounds']='3';state.write_text(json.dumps(data))
+        state=self.local/'state.json';data=json.loads(state.read_text());data['sber-client']['rounds']='3';state.write_text(json.dumps(data))
         out=self.call('sber-client','w-sber-client',cmd='cleanup-worker').stdout;self.assertIn('lessons: sber-client took 3 review rounds',out);self.assertIn('lf lessons add',out)
         o=self.launch(self.slice('sber-orders','b.txt'));self.change(o,file='b.txt');self.land(o,wt)
         self.assertNotIn('lessons:',self.call('sber-orders','w-sber-orders',cmd='cleanup-worker').stdout)   # one round: nothing to remind of
@@ -661,6 +670,75 @@ class TaskTests(unittest.TestCase):
         self.assertIsNone(new.poll());self.term(w,turn=9,screen='REVIEW APPROVED feature@abc\n');out,_=new.communicate(timeout=30)
         self.assertEqual(new.returncode,0);self.assertIn('REVIEW APPROVED feature@abc',out);self.assertNotIn('replaced',out)   # the newest one reports as usual
         r=subprocess.run([BIN,'babysit','--help'],cwd=self.root,env=self.env,text=True,capture_output=True);self.assertIn('One babysit per agent',r.stdout)
+    def test_project_files_live_in_the_repository(self):
+        del self.env['FB_TASK_HOME'];t=self.launch(self.add());home=self.repo/'.lexa-flow'
+        for f in ['config.env','local/state.json','local/tasks/tasks.json','local/reviews','local/.gitignore']:self.assertTrue((home/f).exists(),f)
+        for old in ['.cache/lexa-flow','.local/share/lexa-flow','.config/lexa-flow/fixture.env']:self.assertFalse((self.home/old).exists(),old)   # nothing of the project is kept in the home folder
+        self.assertEqual(self.task(t['id'])['brief'].startswith(str(home/'local/tasks')),True)
+        # local/ ignores itself: git sees the shared files only
+        seen=self.git('status','--porcelain','--untracked-files=all');self.assertIn('.lexa-flow/config.env',seen);self.assertNotIn('local',seen)
+        self.assertIn('Project files: not committed: .lexa-flow/',self.call(cmd='status').stdout)
+        self.git('add','.lexa-flow');self.git('-c','commit.gpgsign=false','commit','-qm','lexa-flow config');self.assertNotIn('Project files:',self.call(cmd='status').stdout)
+        self.assertEqual(self.git('ls-files','.lexa-flow'),'.lexa-flow/config.env')
+        self.call('add','Retries live in net/retry.py.',cmd='lessons');self.call('copy','web',cmd='hints')
+        out=self.call(cmd='status').stdout;self.assertIn('Project files: not committed:',out);self.assertIn('.lexa-flow/lessons.md',out);self.assertIn('.lexa-flow/hints/',out)
+        notes=home/'notes.md';notes.write_text('Never touch the billing tables.\n');self.assertIn('Notes: '+str(notes),self.call(cmd='status').stdout)
+        # the files are read from the main checkout, also when lf runs in a worker's worktree: a branch cannot change the team's rules
+        wt=Path(t['worktree']);(wt/'.lexa-flow').mkdir(exist_ok=True);(wt/'.lexa-flow/config.env').write_text('PROJECT_KIND=(no-such-kind)\n(broken\n')
+        env={k:v for k,v in self.env.items() if k!='FB_REPO'};r=subprocess.run([BIN,'status'],cwd=wt,env=env,text=True,capture_output=True)
+        self.assertEqual(r.returncode,0,r.stderr);self.assertIn('config: '+str(home/'config.env'),r.stdout);self.assertIn('Lessons: 1 in '+str(home/'lessons.md'),r.stdout)
+    def test_the_config_runs_only_when_approved(self):
+        ran=self.root/'ran';base=self.conf.read_text();status=lambda:subprocess.run([BIN,'status'],cwd=self.repo,env=self.env,text=True,capture_output=True)
+        trust=lambda *a:subprocess.run([BIN,'trust',*a],cwd=self.repo,env=self.env,text=True,capture_output=True)
+        self.assertIn('nothing to approve',trust('--show').stdout);self.assertIn('already approved',trust().stdout)
+        # a change that nobody approved (a pull, a merge, an edit): every command refuses and nothing of the file runs
+        self.conf.write_text(base+'BASE=develop\ntouch "$FIXTURE/ran"\n',trust=False)
+        for cmd in [['status'],['task','list'],['lessons'],['hints'],['team-up'],['verdict','x']]:
+            r=subprocess.run([BIN,*cmd],cwd=self.repo,env=self.env,text=True,capture_output=True)
+            self.assertEqual(r.returncode,1,cmd);self.assertIn('is not trusted on this machine',r.stderr);self.assertIn('lf trust --show',r.stderr);self.assertIn(str(self.conf.path),r.stderr)
+        self.assertFalse(ran.exists(),'an unapproved config must not be executed')
+        for cmd in [['help'],['playbook'],['status','--help'],['roles']]:   # what needs no config still works
+            self.assertEqual(subprocess.run([BIN,*cmd],cwd=self.repo,env=self.env,text=True,capture_output=True).returncode,0,cmd)
+        show=trust('--show').stdout;self.assertIn('changed since it was approved',show);self.assertIn('+BASE=develop',show);self.assertIn('+touch',show);self.assertNotIn('+WORKER_CMD',show)
+        self.assertFalse(ran.exists());self.assertIn(': approved',trust().stdout);r=status();self.assertEqual(r.returncode,0,r.stderr);self.assertIn('base develop',r.stdout);self.assertTrue(ran.exists())
+        # the approval is kept outside the repository and is for this exact text
+        store=self.home/'.config/lexa-flow/trusted';self.assertEqual(len(list(store.glob('*/config.env'))),1);self.assertFalse(any('trusted' in str(f) for f in self.repo.rglob('*')))
+        self.conf.write_text(base,trust=False);self.assertEqual(status().returncode,1);trust()
+        # this machine's own config: read after the shared one, approved the same way
+        local=self.local/'config.env';local.write_text('BASE=staging\nREVIEWER_CMD=(claude --model fixture)\n');r=status();self.assertEqual(r.returncode,1);self.assertIn(str(local),r.stderr)
+        show=trust('--show').stdout;self.assertIn('was never approved',show);self.assertIn('BASE=staging',show);self.assertNotIn('WORKER_CMD',show)
+        trust();out=status().stdout;self.assertIn('base staging',out);self.assertIn("+ this machine's "+str(local),out);self.assertIn('reviewer claude (claude --model fixture)',out)
+        self.assertNotIn('config.env',self.git('status','--porcelain','--untracked-files=all').replace('.lexa-flow/config.env',''))   # the machine's file is ignored by git
+        local.write_text('BASE=(broken\n');trust();r=status();self.assertEqual(r.returncode,1);self.assertIn('cannot read the project config '+str(local),r.stderr)
+        # a file that is gone needs no approval; a project without a config works with the defaults
+        local.unlink();self.conf.path.unlink();r=status();self.assertEqual(r.returncode,0,r.stderr);self.assertIn('config: none',r.stdout);self.assertIn('lf playbook config',r.stdout)
+        self.assertIn('no config in',trust().stdout);r=trust('--bogus');self.assertEqual(r.returncode,1);self.assertIn('usage: lf trust',r.stderr)
+    def test_task_add_quiet_and_start_answer_for_what_they_did(self):
+        r=self.call('add','--branch','one','--name','w-one','--brief',self.brief,'--owns','a.txt','--quiet');self.assertEqual(r.stdout,'T0001\n')   # the ID alone, for --depends-on
+        two=self.call('add','--branch','two','--name','w-two','--brief',self.brief,'--owns','a.txt','--depends-on','T0001','--quiet').stdout.strip();self.assertEqual(two,'T0002')
+        r=self.call('list','--quiet',ok=False);self.assertIn('--quiet is for `lf task add` only',r.stderr)
+        three=self.add('three','b.txt')
+        self.assertEqual([x['id'] for x in self.cli('start','T0001')],['T0001'])
+        out=self.cli('start',two);self.assertEqual([x['id'] for x in out],[two]);self.assertIn('queued',out[0])   # it waits for T0001, and says why
+        out=self.cli('start',three);self.assertEqual([x['id'] for x in out],[three]);self.assertNotIn('queued',out[0])   # not a word about T0002, which only stays queued
+        self.assertEqual([x['id'] for x in self.cli('schedule')],[two])   # schedule is where every queued task is listed
+    def test_status_lists_open_work_in_lines_and_counts_the_rest(self):
+        wt=self.feature();t=self.launch(self.slice('sber-client'));self.change(t);self.land(t,wt);o=self.launch(self.slice('sber-orders','b.txt'));later=self.slice('sber-wire','c.txt',deps=[o['id']])
+        out=self.call(cmd='status').stdout
+        self.assertIn('== Tasks: 2 open, 1 merged (JSON: lf task list',out);self.assertRegex(out,r'\n  '+o['id']+r'  sber-orders  working  into sber  worker w-sber-orders \('+o['terminal']+r'\)')
+        self.assertRegex(out,r'\n  '+later+r'  sber-wire  todo  into sber  after '+o['id']);self.assertNotIn('sber-client  merged',out)   # finished tasks are counted, not listed
+        self.assertIn('== Features: 1 open (JSON: lf feature list)',out);self.assertRegex(out,r'\n  sber  into main  1/3 slices merged  NOT READY')
+        self.assertNotIn('"depends_on"',out);self.assertNotIn('"history"',out)   # the JSON stays in task list / feature list
+        self.assertEqual(len(self.cli('list')),3)
+        empty=self.root/'empty';empty.mkdir();subprocess.run(['git','init','-q','-b','main'],cwd=empty,env=self.env,check=True)
+        r=subprocess.run([BIN,'status'],cwd=empty,env={**self.env,'FB_REPO':str(empty),'FB_PROJ':'empty','FB_TASK_HOME':str(self.root/'none')},text=True,capture_output=True)
+        self.assertIn('== Tasks: 0 open (JSON',r.stdout);self.assertIn('== Features: 0 open (JSON',r.stdout)
+    def test_cleanup_worker_takes_the_recorded_terminal(self):
+        t=self.launch(self.add());self.change(t);self.approve(t);self.git('-c','commit.gpgsign=false','merge','--no-ff','-m','merge',t['branch']);self.cli('accept',t['id'])
+        r=self.call('feature','w-other',cmd='cleanup-worker',ok=False);self.assertIn('recorded worker is w-feature, not w-other',r.stderr);self.assertTrue(Path(t['worktree']).exists())
+        self.assertIn('cleaned up feature (w-feature)',self.call('feature',cmd='cleanup-worker').stdout);self.assertFalse(Path(t['worktree']).exists())   # no name needed: the registry knows it
+        r=self.call('no-such-branch',cmd='cleanup-worker',ok=False);self.assertEqual(r.returncode,1);self.assertIn('no worker is recorded for no-such-branch',r.stderr)
+        self.assertIn('usage',self.call(cmd='cleanup-worker',ok=False).stderr)
     def test_verdict_exit_codes_are_the_contract(self):
         t=self.launch(self.add());self.change(t)
         r=self.run_cmd('verdict','feature');self.assertEqual(r.returncode,5,r.stdout+r.stderr);self.assertIn('NONE',r.stdout)
@@ -720,7 +798,7 @@ class TaskTests(unittest.TestCase):
         r=self.run_cmd('wait-review','feature');self.assertEqual(r.returncode,1);self.assertIn('without a verdict',r.stdout);self.assertIn('I could not finish',r.stdout)
         self.term(rv,state='finished');r=self.run_cmd('wait-review','feature');self.assertEqual(r.returncode,1);self.assertIn('is gone',r.stdout)
         # a verdict for an older commit is not a verdict for this review
-        (self.home/'.cache/lexa-flow/fixture/reviews/review-feature.md').write_text('feature@0000000: APPROVED — old\n')
+        (self.local/'reviews/review-feature.md').write_text('feature@0000000: APPROVED — old\n')
         self.assertEqual(self.run_cmd('wait-review','feature').returncode,1)
         self.write_review(t,'CHANGES REQUESTED');r=self.run_cmd('wait-review','feature')
         self.assertEqual(r.returncode,0,r.stdout+r.stderr);self.assertIn('CHANGES',r.stdout);self.assertIn('review-feature.md',r.stdout)
@@ -749,7 +827,7 @@ class TaskTests(unittest.TestCase):
         out=once();self.assertIn('merge not done',out);self.assertIn('NOT MERGED — checks failed',out)
         self.term('fixture-merger',status='blocked');self.assertIn('merger fixture-merger is BLOCKED',once())
         self.term('fixture-merger',state='finished');self.assertIn('merger fixture-merger is gone',once())
-        conf=self.home/'.config/lexa-flow/fixture.env';conf.write_text(conf.read_text()+'DEV_CMD=(fixture-dev)\n');self.assertIn('dev server fixture-dev is down',once())
+        conf=self.conf;conf.write_text(conf.read_text()+'DEV_CMD=(fixture-dev)\n');self.assertIn('dev server fixture-dev is down',once())
     def test_watchdog_exits_only_for_a_problem_it_has_not_reported(self):
         t=self.launch(self.add());self.term(t['terminal'],status='blocked')
         r=self.run_cmd('watch','1');self.assertEqual(r.returncode,0);self.assertIn('* feature: worker',r.stdout);self.assertIn('start `lf watch` again',r.stdout)
@@ -759,7 +837,7 @@ class TaskTests(unittest.TestCase):
         out,_=p.communicate(timeout=30);self.assertIn('* merger fixture-merger is gone',out);self.assertIn('  feature: worker',out);time.sleep(0.5)
     def test_restart_dev_puts_the_new_server_in_the_old_place(self):
         r=self.run_cmd('restart-dev');self.assertNotEqual(r.returncode,0);self.assertIn('DEV_CMD is not set',r.stderr)
-        conf=self.home/'.config/lexa-flow/fixture.env';conf.write_text(conf.read_text()+'DEV_CMD=(fixture-dev --port 1)\n')
+        conf=self.conf;conf.write_text(conf.read_text()+'DEV_CMD=(fixture-dev --port 1)\n')
         self.call(cmd='team-up');old=self.term('fixture-dev');self.assertIn(old,self.panes(self.layout()))
         r=self.run_cmd('restart-dev');self.assertEqual(r.returncode,0,r.stderr);new=self.term('fixture-dev')
         self.assertNotEqual(old,new);self.assertIn(old+' -> '+new,r.stdout);panes=self.panes(self.layout());self.assertIn(new,panes);self.assertNotIn(old,panes)
@@ -781,7 +859,7 @@ class TaskTests(unittest.TestCase):
     def test_cleanup_refuses_the_wrong_terminal_dirty_work_and_env_values_never_leak(self):
         (self.repo/'.gitignore').write_text('.env\n');self.git('add','.gitignore');self.git('-c','commit.gpgsign=false','commit','-qm','ignore env')
         (self.repo/'.env').write_text('TOKEN=main-secret\n')
-        conf=self.home/'.config/lexa-flow/fixture.env';conf.write_text(conf.read_text()+'COPY=(.env)\n')
+        conf=self.conf;conf.write_text(conf.read_text()+'COPY=(.env)\n')
         t=self.launch(self.add());wt=Path(t['worktree']);self.assertEqual((wt/'.env').read_text(),'TOKEN=main-secret\n')
         self.change(t);self.approve(t)
         r=self.run_cmd('cleanup-worker','feature','w-other');self.assertIn('refusing to kill the wrong terminal',r.stderr)
@@ -817,8 +895,7 @@ class TaskTests(unittest.TestCase):
         r=self.call('start',self.add('second','b.txt'),ok=False);self.assertIn('unknown template variables: NO_SUCH_VAR',r.stdout+r.stderr);self.assertEqual(len(self.calls('run')),1)
         self.assertIn('no role template',subprocess.run([BIN,'roles','nope'],env=self.env,text=True,capture_output=True).stderr)
     def test_config_refusals(self):
-        conf=self.home/'.config/lexa-flow/fixture.env';base=conf.read_text()
-        conf.write_text(base+'REPO_PATH=/some/other/repo\n');r=self.run_cmd('status');self.assertNotEqual(r.returncode,0);self.assertIn('belongs to /some/other/repo',r.stderr);self.assertIn('FB_PROJ',r.stderr)
+        conf=self.conf;base=conf.read_text()
         conf.write_text(base+'PROXY_PASSWORD=(hunter2-secret\nBASE=develop\n');r=self.run_cmd('status');self.assertNotEqual(r.returncode,0)
         self.assertIn('cannot read the project config',r.stderr);self.assertIn('line',r.stderr);self.assertIn('bash -n',r.stderr);self.assertNotIn('hunter2-secret',r.stdout+r.stderr)
         conf.write_text(base);r=self.run_cmd('status',env={'MAX_PARALLEL_WORKERS':'0'});self.assertIn('MAX_PARALLEL_WORKERS must be positive',r.stderr)
@@ -832,7 +909,7 @@ class TaskTests(unittest.TestCase):
         self.assertIn('no such space',self.run_cmd('layout','rm-folder','/no/such/folder').stdout)
         self.assertNotEqual(self.run_cmd('layout','nonsense').returncode,0)
     def test_every_command_explains_itself(self):
-        for cmd in ['task','feature','merge','review','verdict','watch','babysit','mkworker','cleanup-worker','review-ok','wait-review','send','status','team-up','team-down','hints','lessons','restart-dev','layout','playbook','install-skill','roles']:
+        for cmd in ['task','feature','merge','review','verdict','watch','babysit','mkworker','cleanup-worker','review-ok','wait-review','send','status','team-up','team-down','hints','lessons','trust','restart-dev','layout','playbook','install-skill','roles']:
             r=subprocess.run([BIN,cmd,'--help'],cwd=self.root,env=self.env,text=True,capture_output=True)
             self.assertEqual(r.returncode,0,cmd);self.assertIn('lf '+cmd,r.stdout)
         r=subprocess.run([BIN,'nonsense'],cwd=self.repo,env=self.env,text=True,capture_output=True);self.assertEqual(r.returncode,2);self.assertIn('unknown command',r.stderr)

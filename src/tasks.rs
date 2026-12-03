@@ -674,11 +674,13 @@ impl<'a> Reg<'a> {
     pub fn schedule(&self, selected: Option<&str>) -> Res<Value> {
         let actor = caller()?;
         let mut results = vec![];
+        let mut chosen = None;
         let _dispatch = self.lock("dispatch")?;
         if let Some(key) = selected {
             let _guard = self.lock("registry")?;
             let mut data = self.read()?;
             let id = self.find(&data, key)?;
+            chosen = Some(id.clone());
             self.actor(&data["tasks"][id.as_str()], false)?;
             let task = &mut data["tasks"][id.as_str()];
             if !["todo", "queued"].contains(&st(task)) {
@@ -707,6 +709,11 @@ impl<'a> Reg<'a> {
                 (data["tasks"][id.as_str()].clone(), claim)
             };
             results.push(self.launch(&task, &claim, false)?);
+        }
+        // `task start <ID>` answers for that task and for what this call launched; tasks that only
+        // stay queued, as before the call, are `task schedule`'s to list.
+        if let Some(id) = chosen {
+            results.retain(|r| r["id"] == id.as_str() || r.get("queued").is_none());
         }
         Ok(json!(results))
     }
@@ -919,6 +926,54 @@ impl<'a> Reg<'a> {
     }
 }
 
+impl Reg<'_> {
+    /// The registry for `lf status`: a line per open task and per open feature, counts for the rest.
+    /// The JSON stays in `task list` and `feature list`.
+    pub fn overview(&self) -> Res<Vec<String>> {
+        let data = self.read()?;
+        let (mut open, mut done): (Vec<String>, std::collections::BTreeMap<String, usize>) = (vec![], Default::default());
+        for t in tasks(&data) {
+            let state = st(t);
+            if FINAL.contains(&state) {
+                *done.entry(state.to_string()).or_default() += 1;
+                continue;
+            }
+            let mut line = format!("  {}  {}  {}  into {}", text(t, "id"), text(t, "branch"), state, text(t, "base"));
+            if truthy(&t["terminal"]) {
+                line += &format!("  worker {} ({})", text(t, "worker"), text(t, "terminal"));
+            }
+            if let Some(n) = t["size"]["lines"].as_i64() {
+                line += &format!("  {n} lines{}", if t["size"]["over"] == true { " OVER the limit" } else { "" });
+            }
+            let after: Vec<&str> = t["depends_on"].as_array().into_iter().flatten().filter_map(|d| d.as_str()).filter(|d| !FINAL.contains(&st(&data["tasks"][*d]))).collect();
+            if !after.is_empty() {
+                line += &format!("  after {}", after.join(", "));
+            }
+            open.push(line);
+        }
+        let counts = |open: usize, done: &std::collections::BTreeMap<String, usize>| {
+            let mut parts = vec![format!("{open} open")];
+            parts.extend(done.iter().map(|(k, n)| format!("{n} {k}")));
+            parts.join(", ")
+        };
+        let mut lines = vec![format!("\n== Tasks: {} (JSON: lf task list; one task: lf task show <ID>)", counts(open.len(), &done))];
+        lines.extend(open);
+        let (mut open, mut done): (Vec<String>, std::collections::BTreeMap<String, usize>) = (vec![], Default::default());
+        for f in self.feature_list()?.as_array().into_iter().flatten() {
+            if f["phase"] != "open" {
+                *done.entry(text(f, "phase")).or_default() += 1;
+                continue;
+            }
+            let slices = f["slices"].as_array().map(|s| s.as_slice()).unwrap_or(&[]);
+            let merged = slices.iter().filter(|s| s["state"] == "merged").count();
+            open.push(format!("  {}  into {}  {merged}/{} slices merged  {}", text(f, "feature"), text(f, "base"), slices.len(), text(f, "merge")));
+        }
+        lines.push(format!("\n== Features: {} (JSON: lf feature list)", counts(open.len(), &done)));
+        lines.extend(open);
+        Ok(lines)
+    }
+}
+
 /// A task as `list` and `show` print it: a finished task's worktree is gone after cleanup, and a path
 /// to a folder that does not exist only misleads. The registry keeps what it recorded.
 fn shown(mut t: Value) -> Value {
@@ -987,7 +1042,11 @@ const USAGE: &str = "usage: lf task add --branch B --name N --brief FILE --owns 
 
 pub fn main(ctx: &Ctx, argv: &[String]) -> Res<i32> {
     let Some(cmd) = argv.first() else { bail!("{USAGE}") };
-    let a = Args::parse(&argv[1..], &["--branch", "--name", "--brief", "--owns", "--owner", "--depends-on", "--into", "--state", "--file"], &["--apply", "--retry-uncertain"])?;
+    let a = Args::parse(&argv[1..], &["--branch", "--name", "--brief", "--owns", "--owner", "--depends-on", "--into", "--state", "--file"], &["--apply", "--retry-uncertain", "--quiet"])?;
+    let quiet = a.flags.iter().any(|f| f == "--quiet");
+    if quiet && cmd != "add" {
+        bail!("--quiet is for `lf task add` only: it prints the new task's ID instead of the task");
+    }
     let r = Reg::new(ctx)?;
     let result = match cmd.as_str() {
         "add" => {
@@ -1031,6 +1090,11 @@ pub fn main(ctx: &Ctx, argv: &[String]) -> Res<i32> {
         "cancel" => r.cancel(a.pos(0, "ID")?)?,
         _ => bail!("{USAGE}"),
     };
+    if quiet {
+        // For scripts: the ID alone, ready for --depends-on and `task start`.
+        println!("{}", text(&result, "id"));
+        return Ok(0);
+    }
     println!("{}", serde_json::to_string_pretty(&result)?);
     Ok(0)
 }

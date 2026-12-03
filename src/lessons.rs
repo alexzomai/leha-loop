@@ -2,7 +2,7 @@
 //! a solved problem again or walk into a known dead end. The Boss writes them (`lf lessons add`);
 //! every worker gets them at the end of its rules, and so does its reviewer.
 //!
-//! One file per project, `~/.config/lexa-flow/<project>.lessons.md` (LESSONS_FILE). Each lesson is
+//! One file per project, `<repo>/.lexa-flow/lessons.md` (LESSONS_FILE), committed with the project. Each lesson is
 //! one `- ` line; any other line (a title, a blank line) is kept and ignored, so the file can be
 //! edited by hand. Lessons are knowledge, not gates: no command refuses because of one.
 

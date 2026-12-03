@@ -41,7 +41,8 @@ tests/docker/run.sh down           # remove the container and its home
 | `src/lib.rs` | command dispatch, the top-level help |
 | `src/bin/lf.rs`, `src/bin/lexa-flow.rs` | the two command names of the one program: `lf` is the name every text uses, `lexa-flow` also works |
 | `src/help.rs` | `lf <command> --help` texts |
-| `src/config.rs` | project discovery; the bash config read through `bash` into `Ctx` |
+| `src/config.rs` | project discovery; where a project's files are (`.lexa-flow/` in the main checkout); the bash config read through `bash` into `Ctx` |
+| `src/trust.rs` | the config is executed only when the user approved its text: `trust` CLI, approved copies in `~/.config/lexa-flow/trusted/` |
 | `src/util.rs` | errors with exit codes, subprocesses, `hc` and `git` helpers, atomic JSON, file locks |
 | `src/state.rs` | `state.json` (runtime branch cache) and `features.json` |
 | `src/tasks.rs` | the durable task registry: queue, ownership, reports, recovery, feature checks, `task` CLI |
@@ -61,6 +62,8 @@ tests/docker/run.sh down           # remove the container and its home
 - **Exit codes are a contract.** `verdict` 0/3/4/5, `babysit` 0/1/2/4, `wait-review` 0/1/2, `review-ok` 3, unknown command 2, everything else 1 on failure. The roles and the playbook rely on them.
 - **Stored formats are shared with running teams.** `tasks.json`, `state.json`, `features.json`, review report names and the verdict line (`<branch>@<sha>: APPROVED — …`) must stay readable by an older and a newer binary; add fields, do not rename them.
 - **Gates never weaken silently.** A review runs only for the exact commit the Boss allowed, a merge only for an APPROVED current HEAD, acceptance only for real git ancestry, cleanup only after every check. A change to one of these needs a test that shows the refusal.
+- **A project's files live in the project.** Everything is in `.lexa-flow/` of the main checkout: `config.env`, `notes.md`, `lessons.md`, `hints/` are committed, `local/` (registry, state, reviews, this machine's `config.env`) ignores itself and is never committed. They are read from the main checkout only, never from a worker's worktree. Only the user's own files for every project (`roles/`, `hints/`, `trusted/`) are in `~/.config/lexa-flow/`.
+- **The config never runs unapproved.** It is bash from a repository. `config::load` calls `trust::check` before `bash` sees a config file, and the approved copy is outside the repository; a new way to read config needs the same check and a test that shows the refusal.
 - **Nothing is guessed from UI focus.** Owners, parents and targets come from recorded state or explicit arguments.
 - **One program per machine, one pointer per project.** `install-skill` defaults to the current project so that lexa-flow never changes how the user's other projects are worked on; keep that default. Instructions live in the binary so they cannot drift from the commands: the playbook, `TASKS.md` and `config.example.env` are compiled in (`lf playbook [boss|tasks|config]`). Never put playbook content into `SKILL.md`; it stays a pointer that needs no update when the playbook changes.
 - **The README exists in three languages.** `README.md` is the source; a change to it goes into `README.ru.md` and `README.he.md` in the same change.

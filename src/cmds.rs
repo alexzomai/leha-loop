@@ -884,14 +884,26 @@ pub fn feature(ctx: &Ctx, a: &[String]) -> Res<i32> {
 /// its base and the worktree clean. --abandon (only after the user agreed to throw the work away)
 /// deletes an unmerged branch and uncommitted changes too.
 pub fn cleanup_worker(ctx: &Ctx, a: &[String]) -> Res<i32> {
-    let usage = "cleanup-worker [--abandon] <branch> <terminal-name>";
+    let usage = "cleanup-worker [--abandon] <branch> [terminal-name]";
     let abandon = a.first().is_some_and(|x| x == "--abandon");
     let a = if abandon { &a[1..] } else { a };
-    let (b, n) = (arg(a, 0, usage)?, arg(a, 1, usage)?);
-    let recorded = sget(ctx, b, "worker");
-    if !recorded.is_empty() && recorded != n {
+    let b = arg(a, 0, usage)?;
+    // The worker's terminal is the recorded one. A name on the command line is only a cross-check.
+    let mut recorded = sget(ctx, b, "worker");
+    if recorded.is_empty() {
+        let reg = Reg::new(ctx)?;
+        let data = reg.read()?;
+        recorded = reg.find(&data, b).ok().map(|id| text(&data["tasks"][id.as_str()], "worker")).unwrap_or_default();
+    }
+    let named = a.get(1).map(|s| s.as_str()).filter(|s| !s.is_empty());
+    if let Some(n) = named.filter(|n| !recorded.is_empty() && recorded != *n) {
         bail!("recorded worker is {recorded}, not {n}; refusing to kill the wrong terminal");
     }
+    let n = named.map(String::from).unwrap_or(recorded);
+    if n.is_empty() {
+        bail!("no worker is recorded for {b}: name its terminal, lf cleanup-worker {b} <terminal-name>");
+    }
+    let n = n.as_str();
     let wt = worktree_of(ctx, b);
     let wts = show(&wt);
     let base = base_of(ctx, b); // a slice is merged into its feature branch, not into BASE
@@ -1068,7 +1080,11 @@ fn is_watchdog(args: &str) -> bool {
 
 /// Summary: config, team, workers, worktrees, unarchived changes, unpushed commits.
 pub fn status_cmd(ctx: &Ctx, _: &[String]) -> Res<i32> {
-    let conf = ctx.conf.as_ref().map(|c| show(c)).unwrap_or_else(|| "none — see config.example.env".into());
+    let conf = match (&ctx.conf, &ctx.local_conf) {
+        (Some(c), Some(l)) => format!("{} + this machine's {}", c.display(), l.display()),
+        (Some(c), None) | (None, Some(c)) => show(c),
+        (None, None) => format!("none (`lf playbook config` prints the template for {})", ctx.home_dir.join("config.env").display()),
+    };
     println!("Project: {} ({}), base {}, config: {conf}", ctx.proj, ctx.repo.display(), ctx.base);
     println!("Notes: {}", if ctx.notes_file.is_file() { show(&ctx.notes_file) } else { "none".into() });
     println!("Agents: worker {} ({}), reviewer {} ({}), merger {} ({})", ctx.worker_harness, ctx.worker_cmd.join(" "), ctx.reviewer_harness, ctx.reviewer_cmd.join(" "), ctx.merger_harness, ctx.merger_cmd.join(" "));
@@ -1077,6 +1093,12 @@ pub fn status_cmd(ctx: &Ctx, _: &[String]) -> Res<i32> {
     println!("Lessons: {}", crate::lessons::summary(ctx));
     crate::lessons::warnings(ctx).iter().for_each(|w| println!("warning: {w}"));
     println!("Slicing: {} (SLICE_DEPTH, MAX_SLICE_LINES in the config)", ctx.slicing());
+    // config.env, notes.md, lessons.md and hints/ are the project's: a change that is not committed is not kept or shared.
+    let changed = git(&ctx.repo, &["status", "--porcelain", "--", ".lexa-flow"]).unwrap_or_default();
+    let changed: Vec<&str> = changed.lines().filter_map(|l| l.get(3..)).map(|l| l.trim_matches('"')).collect();
+    if !changed.is_empty() {
+        println!("Project files: not committed: {} — commit them on {} in the main checkout (`git add .lexa-flow`), they are part of the project", changed.join(", "), ctx.base);
+    }
     println!("\n== Project terminals");
     let ls: serde_json::Value = run(&["hc", "ls"]).ok().and_then(|o| serde_json::from_str(&o.out).ok()).unwrap_or_default();
     let (place, wts, repo) = (format!("{} / ", ctx.proj), format!("{}/", ctx.wt_root.display()), show(&ctx.repo));
@@ -1096,9 +1118,7 @@ pub fn status_cmd(ctx: &Ctx, _: &[String]) -> Res<i32> {
         println!("{b}\t-> {}\t{}\tworker {} port {}\treviewer {}@{} round {}\tverdict {v}\t{}", f("base", "-"), f("phase", "-"), f("worker", "-"), f("port", "-"), f("reviewer", "-"), f("review_sha", "-"), f("rounds", "0"), f("updated", ""));
     }
     let reg = Reg::new(ctx)?;
-    println!("\n== Durable tasks ({}/tasks.json)", ctx.task_home.display());
-    crate::tasks::main(ctx, &["list".to_string()])?;
-    println!("\n== Features (integration branches and their slices)\n{}", serde_json::to_string_pretty(&reg.feature_list()?)?);
+    reg.overview()?.iter().for_each(|l| println!("{l}"));
     println!("\n== Worktree\n{}", git(&ctx.repo, &["worktree", "list"]).unwrap_or_default());
     println!("\n== Not merged into {}\n{}", ctx.base, run(&["git", "-C", &repo, "branch", "--no-merged", &ctx.base]).map(|o| o.out.trim_end().to_string()).unwrap_or_default());
     if ctx.repo.join("openspec").is_dir() && quiet(&["sh", "-c", "command -v openspec"]) {

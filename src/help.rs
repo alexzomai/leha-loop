@@ -5,8 +5,10 @@ pub fn of(cmd: &str) -> Option<&'static str> {
     Some(match cmd {
         "status" => "lf status
 Boss. Read-only summary: config, which program plays each role (`Agents:`), the kind of project and its
-hints (`Kind:`), the lessons kept from earlier tasks (`Lessons:`), the project's slicing depth, project terminals, branches in work with their verdicts, durable tasks,
-features and slices, worktrees, branches not merged into BASE, OpenSpec changes, unpushed commits.
+hints (`Kind:`), the lessons kept from earlier tasks (`Lessons:`), the slicing depth, files in .lexa-flow
+that are not committed yet (`Project files:`), project terminals, branches in work with their verdicts,
+open tasks and open features one per line (finished ones are counted; the JSON is in `lf task list` and
+`lf feature list`), worktrees, branches not merged into BASE, OpenSpec changes, unpushed commits.
 Use it after a restart or context compaction instead of relying on memory.",
         "team-up" => "lf team-up
 Boss. Starts the merger (MERGE_TAB tab) and the dev server (DEV_TAB tab) in the Boss's app space.
@@ -61,11 +63,12 @@ lf task accept <ID>
 lf task recover [--apply] | resume <ID> | adopt <branch> --owns PATH... [--brief FILE]
 lf task scope <ID> --owns PATH... | brief <ID> --file FILE | cancel <ID> | deliver [--retry-uncertain]
 Durable task registry. Output is JSON. <ID> is T0001…, or a branch name (its newest task).
-  add       Boss. Records a task; nothing starts. --owns are literal repo-relative paths (`.` = whole repo).
+  add       Boss. Records a task; nothing starts. --quiet prints only the new ID (for --depends-on
+            and `task start`) instead of the task. --owns are literal repo-relative paths (`.` = whole repo).
             --into makes it a slice of an open feature: forked from and merged into that branch.
   list, show  `worktree` is null for a finished task whose worktree is gone (after cleanup).
-  start     Boss. Prints a JSON list, one entry per task this call dispatched or left queued (with the
-            reason); the other subcommands print one object, `list` a list of short entries without
+  start     Boss. Prints a JSON list: the named task (launched, or left queued with the reason) and any
+            other task this call launched. `schedule` lists every queued task with its reason; the other subcommands print one object, `list` a list of short entries without
             history, `show` the whole task.
             Queues the task and dispatches what can run: dependencies accepted, a free slot
             (MAX_PARALLEL_WORKERS), no ownership overlap with an active task. `schedule` dispatches the queue.
@@ -80,7 +83,7 @@ Durable task registry. Output is JSON. <ID> is T0001…, or a branch name (its n
   brief     Boss. Replaces the brief of a task that has not started (todo or queued). A started worker
             already has its brief: send it the change with `lf send`.
   cancel    Boss. Metadata only; refuses while the worker or its reviewer is live.
-See TASKS.md for the full contract.",
+`lf playbook tasks` prints the full contract.",
         "mkworker" => "lf mkworker <branch> <terminal-name> <task-file>
 Boss. Direct launch of one worker: worktree from BASE, COPY, WT_SETUP, a free port, the worker in its own
 app space as a native child of the Boss. Registers a task owning the whole repository; if a slot or
@@ -127,7 +130,8 @@ included, and then lets git decide: `MERGED: …` (exit 0, with the merger's own
 `NOT MERGED — <reason>` (exit 1). Without it, watch the
 merger with `lf babysit <merger>`. After MERGED: `task accept`, then `cleanup-worker`.
 `lf feature merge --wait <feature>` works the same way.",
-        "cleanup-worker" => "lf cleanup-worker [--abandon] <branch> <terminal-name>
+        "cleanup-worker" => "lf cleanup-worker [--abandon] <branch> [terminal-name]
+The worker's terminal is the one recorded for the branch; a name, if given, must match it.
 Boss. Removes a worker: its dev server, terminal, reviewer, app space, worktree and branch. Every check
 runs before anything is deleted: merged into its base, clean worktree, task accepted, no new variables in
 its .env files. --abandon throws unmerged work away and is only for when the user agreed.",
@@ -141,7 +145,7 @@ call this themselves; use it directly only to repair a layout.",
 Anyone. Prints instructions that ship with this build, so they always match its commands:
   boss    (default) the feature boss's playbook: how to raise the team, slice a feature, run the cycle
   tasks   the durable task and feature contract
-  config  the per-project config template for ~/.config/lexa-flow/<repo-folder>.env
+  config  the per-project config template for <repository>/.lexa-flow/config.env
 The boss playbook is long: redirect it to a file and read the whole file.",
         "install-skill" => "lf install-skill [--force] [--remove] [project|claude|agents|DIR]
 User or setup. The program is installed once per machine and does nothing until it is called.
@@ -165,10 +169,20 @@ gets them at the end of its rules, so it does not solve a solved problem again; 
          --task records where it came from. The same text twice is kept once. Add it after the branch
          is merged or the user decided, not from a review finding that may still be overturned.
   rm     removes one by its number: it no longer holds, or the code, a test or the docs now say it
-They live in ~/.config/lexa-flow/<project>.lessons.md (LESSONS_FILE), one `- ` line each; the file may be
-edited by hand. A file over MAX_LESSONS_KB (default 4) is reported here, by `lf status` and at a
+They live in the repository, in .lexa-flow/lessons.md (LESSONS_FILE), one `- ` line each; the file may be
+edited by hand and is committed with the project. A file over MAX_LESSONS_KB (default 4) is reported here, by `lf status` and at a
 worker's start, and is still used. Lessons never make a command refuse.
 `lf cleanup-worker` and `lf feature cleanup` remind you when a branch took several review rounds.",
+        "trust" => "lf trust [--show]
+User or Boss. The project's config (<repository>/.lexa-flow/config.env, and this machine's
+.lexa-flow/local/config.env) is bash that lf executes, and a clone, a pull or a merge can change it.
+lf therefore runs a config file only when its exact text was approved on this machine; until then
+every command but help, playbook, install-skill, roles and trust refuses (exit 1) and runs nothing.
+  lf trust --show   what is waiting: the whole file if it was never approved, else the changed lines
+  lf trust          approve the files as they are now
+Approve a change you made yourself or one the user agreed to. A change that came with a merge or a
+pull is shown to the user first. The approved copies are kept in ~/.config/lexa-flow/trusted/, outside
+the repository, so nothing in the repository can approve itself.",
         "hints" => "lf hints [list]
 lf hints show [kind...]
 lf hints copy <kind>
@@ -179,7 +193,8 @@ a library and so on. They never make a command refuse. PROJECT_KIND in the confi
 kinds; a worker and a reviewer then get their own part at the end of their rules.
   list   the project's kinds with size and source, a warning for a file over MAX_HINT_KB, the other kinds
   show   the full text for the project's kinds, or for the kinds named
-  copy   writes an editable copy for this project only: ~/.config/lexa-flow/hints/<project>/<kind>.md
+  copy   writes an editable copy for this project only: <repository>/.lexa-flow/hints/<kind>.md
+         (committed with the project)
          stdout is that path alone (also when the copy already exists); the explanation goes to stderr
   diff   what the project's copy changes
   reset  removes the project's copy
@@ -190,7 +205,7 @@ the whole file goes to everyone.",
         "roles" => "lf roles [name]
 Lists the built-in role templates, or prints one (`lf roles worker` or `worker.md`). To change a role for every project, save an edited
 copy under the same name in ~/.config/lexa-flow/roles/ (or $LEXA_FLOW_ROLES). For one project, use
-its ~/.config/lexa-flow/<project>.notes.md instead.",
+its .lexa-flow/notes.md instead.",
         _ => return None,
     })
 }

@@ -35,7 +35,7 @@ case ${1:-} in
 up)
   docker build -q -t lexa-flow-sandbox:ubuntu "$HERE" >/dev/null
   docker rm -f "$NAME" >/dev/null 2>&1 || true
-  wipe; mkdir -p "$BOX/home"/{.claude,.codex,.config/lexa-flow,work}; chmod 700 "$BOX"
+  wipe; mkdir -p "$BOX/home"/{.claude,.codex,work}; chmod 700 "$BOX"
   hc_bin=$(readlink -f "$(command -v hc)"); claude_bin=$(readlink -f "$HOME/.local/bin/claude"); codex_bin=$(mise which codex 2>/dev/null || command -v codex)
   # Access tokens only: a blank refresh token fails closed instead of rotating the host's.
   python3 - "$BOX/home" <<'PY'
@@ -60,8 +60,9 @@ PY
   # The sandbox is the isolation, so agents run without permission prompts and Codex without its own sandbox.
   if [ "${LEXA_REVIEWER:-codex}" = claude ]; then reviewer="REVIEWER_CMD=(claude --model $BOSS_MODEL --dangerously-skip-permissions)"
   else reviewer=$'REVIEWER_CMD=(codex --no-daemon --dangerously-bypass-approvals-and-sandbox)\nREVIEWER_MODEL=latest-sol'; fi
-  cat > "$BOX/home/.config/lexa-flow/toy.env" <<CONF
-REPO_PATH=$TOY
+  # The project's lexa-flow files are part of the project: they are committed with it, in .lexa-flow/.
+  mkdir -p "$BOX/home/work/toy/.lexa-flow"
+  cat > "$BOX/home/work/toy/.lexa-flow/config.env" <<CONF
 BASE=main
 PREFIX="toy-"
 MAX_REVIEW_ROUNDS=3
@@ -74,7 +75,7 @@ MERGER_CMD=(claude --model $WORKER_MODEL --effort medium --dangerously-skip-perm
 $reviewer
 COPY=()
 CONF
-  cat > "$BOX/home/.config/lexa-flow/toy.notes.md" <<'NOTES'
+  cat > "$BOX/home/work/toy/.lexa-flow/notes.md" <<'NOTES'
 Project notes (toy sandbox):
 - OpenSpec: declined. Work with plain branches.
 - Checks: `python3 -m unittest discover -s tests -v`. There is no dev server and no UI; "checking live" means running `python3 -m paykit ...`.
@@ -92,7 +93,7 @@ NOTES
   if [ "${LEXA_INSTALL:-path}" = git ]; then from=(--git "$GIT_URL"); else from=(--path /src/lexa-flow); fi
   docker exec -u agent -e CARGO_TARGET_DIR=/home/agent/.cache/lexa-build "$NAME" cargo install -q --locked "${from[@]}"
   docker exec -u agent "$NAME" bash -c "mkdir -p $OTHER && cd $OTHER && git init -q -b main && echo '# another project' > README.md && git add -A && git -c user.name=Sandbox -c user.email=sandbox@example.invalid commit -qm init"
-    inbox bash -c 'git init -q -b main && git config user.name "Sandbox" && git config user.email sandbox@example.invalid && git add -A && git commit -qm "paykit: alfa provider" && lf install-skill >/dev/null && python3 -m unittest discover -s tests 2>&1 | tail -1'
+    inbox bash -c 'git init -q -b main && git config user.name "Sandbox" && git config user.email sandbox@example.invalid && git add -A && git commit -qm "paykit: alfa provider" && lf trust >/dev/null && lf install-skill >/dev/null && python3 -m unittest discover -s tests 2>&1 | tail -1'
   inbox hc server status >/dev/null && echo "sandbox $NAME is up: core running, toy repo at $TOY, home in $BOX/home"
   ;;
 boss)

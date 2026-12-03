@@ -4,10 +4,10 @@ This is a task layer for the existing lexa-flow workflow, not another UI or a re
 
 ## Storage and configuration
 
-- Durable registry: `~/.local/share/lexa-flow/<project>/tasks.json`, with private copied briefs and report files beside it. Tasks survive loss of the old cache and retain their IDs, scope, dependencies, owner, terminal, checkout, review SHA and history.
-- Existing runtime cache: `~/.cache/lexa-flow/<project>/state.json` remains compatible. Its writes are now locked/atomic. Do not move or delete the cache to migrate running workers.
+- Durable registry: `.lexa-flow/local/tasks/tasks.json` in the project's main checkout, with private copied briefs and report files beside it. `local/` is ignored by git and is never committed. Tasks retain their IDs, scope, dependencies, owner, terminal, checkout, review SHA and history.
+- Runtime cache: `.lexa-flow/local/state.json`. Its writes are locked/atomic. Do not move or delete `local/` while tasks are open, and never run `git clean -x` in the main checkout: it would delete the registry.
 - `FB_TASK_HOME` overrides the project registry directory. Never point different repositories at the same registry; repository identity is checked.
-- `MAX_PARALLEL_WORKERS=3` is the default; set it in the existing **user-owned** `~/.config/lexa-flow/<project>.env`. Slots cover unfinished tasks through review/merge, including blocked, failed and lost tasks, until explicit resolution. They do not free just because a terminal becomes idle.
+- `MAX_PARALLEL_WORKERS=3` is the default; set it in the project's `.lexa-flow/config.env` (then `lf trust`). Slots cover unfinished tasks through review/merge, including blocked, failed and lost tasks, until explicit resolution. They do not free just because a terminal becomes idle.
 - Everything runs on the machine holding that project's repository/Core. A Mac registry is not automatically shared with Zeus. The Mac code checkout can be centralized without making symlinks cross machines.
 - Requires Git, bash (the config is a bash file) and hc. Locks use POSIX flock (Mac/Linux); use a local filesystem, not a shared NFS registry.
 

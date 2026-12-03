@@ -116,7 +116,7 @@ Runs on macOS (the system bash 3.2 is enough) and Linux. `jq` and Python are no 
 
 1. Open the project folder in a Claude Code session inside the Herdr app.
 2. Say **"you are the feature boss"** or run `/lexa-flow`.
-3. The boss runs `lf status`, writes `~/.config/lexa-flow/<project>.env` from [`config.example.env`](config.example.env) (asking only what it can't find in your repo), offers to set up OpenSpec, and starts the merger and dev server with `lf team-up`.
+3. The boss runs `lf status`, writes `.lexa-flow/config.env` in your repository from [`config.example.env`](config.example.env) (asking only what it can't find in your repo), approves it with `lf trust`, offers to set up OpenSpec, and starts the merger and dev server with `lf team-up`.
 4. Ask for a feature:
 
    > Add CSV export to the reports page.
@@ -125,7 +125,18 @@ Runs on macOS (the system bash 3.2 is enough) and Linux. `jq` and Python are no 
 
 ## Configuration
 
-Each project has one config at `~/.config/lexa-flow/<repo-folder>.env`. It is bash and gets executed, so it is never read from the repository. The main keys:
+Everything lexa-flow keeps about a project lives in the project's repository, in `.lexa-flow/`:
+
+| Path | What it is | In git |
+| --- | --- | --- |
+| `config.env` | the project's config | committed |
+| `notes.md` | rules for every agent of this project | committed |
+| `lessons.md` | what earlier tasks taught | committed |
+| `hints/<kind>.md` | this project's edited hints | committed |
+| `local/` | this machine's working state: task registry, briefs, reports, reviews | ignored by git |
+| `local/config.env` | optional settings of this machine only (a proxy, another model), read after `config.env` | ignored by git |
+
+So each project has its own config: one can review with Claude, another with Codex. The config is bash and gets executed, and a clone, a pull or a merge can change it, so `lf` runs it only after you approved its exact text with `lf trust` (`lf trust --show` prints what changed). The approved copy is kept outside the repository. The main keys:
 
 | Key | Example | Meaning |
 | --- | --- | --- |
@@ -141,16 +152,16 @@ Each project has one config at `~/.config/lexa-flow/<repo-folder>.env`. It is ba
 | `MAX_SLICE_LINES` | `400` | overrides the depth's size limit: changed lines per branch before the boss is warned to split it |
 | `PROJECT_KIND` | `(web backend)` | kinds of project whose hints the agents get: `web`, `backend`, `mobile`, `cli`, `library`, `data`, `desktop`, `infra`, `extension`, or your own. Empty: none |
 | `MAX_HINT_KB` | `4` | a hint file larger than this is reported |
-| `LESSONS_FILE` / `MAX_LESSONS_KB` | `~/.config/lexa-flow/<project>.lessons.md` / `4` | where the lessons from earlier tasks are kept, and the size above which the file is reported |
+| `LESSONS_FILE` / `MAX_LESSONS_KB` | `.lexa-flow/lessons.md` / `4` | where the lessons from earlier tasks are kept, and the size above which the file is reported |
 | `MAX_PARALLEL_WORKERS` | `3` | unfinished task slots; ownership conflicts also serialize |
-| `FB_TASK_HOME` | `~/.local/share/lexa-flow/<project>` | durable registry, copied briefs, reports and delivery receipts |
+| `FB_TASK_HOME` | `.lexa-flow/local/tasks` | durable registry, copied briefs, reports and delivery receipts |
 | `DEV_CMD` / `DEV_PORT` / `DEV_URL` | `(npm run dev -- -p 3000)` | main dev server |
 | `WORKER_PORTS` | `3100-3199` | port range for workers |
 | `COPY` / `WT_SETUP` | `(node_modules .env.local)` | how a new worktree is prepared |
 
 See [`config.example.env`](config.example.env) for every option, including proxy setup.
 
-Rules for every agent in one project go in `~/.config/lexa-flow/<project>.notes.md`. Rules for every project are the role templates in [`roles/`](roles), compiled into the binary; a copy in `~/.config/lexa-flow/roles/` overrides one.
+Rules for every agent in one project go in `.lexa-flow/notes.md`. Rules for every project are the role templates in [`roles/`](roles), compiled into the binary; a copy in `~/.config/lexa-flow/roles/` overrides one.
 
 ## Commands
 
@@ -175,9 +186,10 @@ One program, `lf`, written in Rust (`lexa-flow` is the same command under its fu
 | `lf merge [--wait] <branch>` | boss | hands an approved branch to the merger; `--wait` ends with `MERGED` or `NOT MERGED` |
 | `lf team-down` / `watch --stop` | boss | stops the merger and dev server / the watchdog when the work is done |
 | `lf restart-dev` | boss | restarts the dev server in place |
-| `lf cleanup-worker <branch> <name>` | boss | removes worker, reviewer, space, worktree and branch |
+| `lf cleanup-worker <branch>` | boss | removes worker, reviewer, space, worktree and branch |
 | `lf hints [show\|copy\|diff\|reset]` | boss | hints by kind of project, and this project's own edited copies |
 | `lf lessons [add\|rm]` | boss | what earlier tasks taught; workers and reviewers get the list |
+| `lf trust [--show]` | you or the boss | approves the project's config after it was created or changed |
 | `lf playbook [boss\|tasks\|config]` | anyone | prints the boss's playbook, the task contract or the config template |
 | `lf install-skill [--remove] [target]` | you | installs or removes the pointer skill |
 | `lf layout` | the tool itself | reads and edits the Herdr app layout, with backups |
@@ -225,7 +237,7 @@ No. Without it, workers use plain branches and reviewers check the diff and run 
 <details>
 <summary><b>What happens if the session crashes or the context is compacted?</b></summary>
 
-Nothing is lost. Run `lf status`: branch phases, ports, reviewers and reviewed SHAs are in `~/.cache/lexa-flow/<project>/state.json`. A crashed merger or dev server is recreated by `lf team-up` in its old place in the layout.
+Nothing is lost. Run `lf status`: branch phases, ports, reviewers and reviewed SHAs are in `.lexa-flow/local/state.json`. A crashed merger or dev server is recreated by `lf team-up` in its old place in the layout.
 </details>
 
 <details>
@@ -255,7 +267,7 @@ lexa-flow/
 └── tests/docker/         # the sandbox for trying it with real agents
 ```
 
-Working files (tasks, `state.json`, review reports, setup logs, layout backups) go to `~/.cache/lexa-flow/<project>/`.
+Working files (the task registry, `state.json`, review reports, setup logs, layout backups) go to `.lexa-flow/local/` in the project's main checkout, which git ignores. Do not run `git clean -x` there: it would delete the task registry.
 
 ## License
 

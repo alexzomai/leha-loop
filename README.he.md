@@ -121,7 +121,7 @@ cd /path/to/big-project && lf install-skill           # the boss role, in this p
 
 1. פתחו את תיקיית הפרויקט בסשן Claude Code בתוך אפליקציית Herdr.
 2. אמרו **"you are the feature boss"** או הריצו `/lexa-flow`.
-3. הבוס מריץ `lf status`, כותב את `~/.config/lexa-flow/<project>.env` לפי התבנית [`config.example.env`](config.example.env) (ושואל רק מה שלא מצא במאגר), מציע להגדיר OpenSpec ומעלה את הממזג ואת שרת הפיתוח עם `lf team-up`.
+3. הבוס מריץ `lf status`, כותב את `.lexa-flow/config.env` במאגר שלכם לפי התבנית [`config.example.env`](config.example.env) (ושואל רק מה שלא מצא במאגר), מאשר אותו עם `lf trust`, מציע להגדיר OpenSpec ומעלה את הממזג ואת שרת הפיתוח עם `lf team-up`.
 4. בקשו פיצ'ר:
 
    > הוסף ייצוא CSV לעמוד הדוחות.
@@ -130,7 +130,18 @@ cd /path/to/big-project && lf install-skill           # the boss role, in this p
 
 ## הגדרות
 
-לכל פרויקט קובץ הגדרות אחד: `~/.config/lexa-flow/<repo-folder>.env`. זהו קובץ bash שמורץ, ולכן הוא לעולם לא נקרא מתוך המאגר. המפתחות העיקריים:
+כל מה ש-lexa-flow שומר על פרויקט נמצא במאגר של הפרויקט, בתיקייה `.lexa-flow/`:
+
+| נתיב | מה זה | ב-git |
+| --- | --- | --- |
+| `config.env` | קובץ ההגדרות של הפרויקט | נכנס ל-commit |
+| `notes.md` | כללים לכל הסוכנים של הפרויקט | נכנס ל-commit |
+| `lessons.md` | לקחים ממשימות קודמות | נכנס ל-commit |
+| `hints/<kind>.md` | הרמזים הערוכים של הפרויקט | נכנס ל-commit |
+| `local/` | מצב העבודה במחשב הזה: רישום המשימות, בריפים, דוחות, סקירות | git מתעלם |
+| `local/config.env` | הגדרות רשות של המחשב הזה בלבד (פרוקסי, מודל אחר), נקרא אחרי `config.env` | git מתעלם |
+
+לכן לכל פרויקט הגדרות משלו: באחד הסוקר הוא Claude, באחר Codex. קובץ ההגדרות הוא bash שמורץ, ו-clone, pull או מיזוג יכולים לשנות אותו. לכן `lf` מריץ אותו רק אחרי שאישרתם בדיוק את הטקסט הזה עם `lf trust` (`lf trust --show` מציג מה השתנה). העותק המאושר נשמר מחוץ למאגר. המפתחות העיקריים:
 
 | מפתח | דוגמה | משמעות |
 | --- | --- | --- |
@@ -146,16 +157,16 @@ cd /path/to/big-project && lf install-skill           # the boss role, in this p
 | `MAX_SLICE_LINES` | `400` | עוקף את מגבלת הגודל של העומק שנבחר: מספר השורות ששונו בענף שמעליו הבוס מקבל אזהרה |
 | `PROJECT_KIND` | `(web backend)` | סוגי הפרויקט שהסוכנים מקבלים את הרמזים שלהם: `web`, `backend`, `mobile`, `cli`, `library`, `data`, `desktop`, `infra`, `extension`, או סוג משלכם. ריק: בלי רמזים |
 | `MAX_HINT_KB` | `4` | קובץ רמזים גדול מזה מקבל אזהרה |
-| `LESSONS_FILE` / `MAX_LESSONS_KB` | `~/.config/lexa-flow/<project>.lessons.md` / `4` | איפה נשמרים הלקחים ממשימות קודמות, והגודל שמעליו הקובץ מקבל אזהרה |
+| `LESSONS_FILE` / `MAX_LESSONS_KB` | `.lexa-flow/lessons.md` / `4` | איפה נשמרים הלקחים ממשימות קודמות, והגודל שמעליו הקובץ מקבל אזהרה |
 | `MAX_PARALLEL_WORKERS` | `3` | מספר המשימות הפתוחות בו-זמנית; גם התנגשות בבעלות על קבצים מעמידה משימות בתור |
-| `FB_TASK_HOME` | `~/.local/share/lexa-flow/<project>` | הרישום, עותקי הבריפים, הדוחות ואישורי המסירה |
+| `FB_TASK_HOME` | `.lexa-flow/local/tasks` | הרישום, עותקי הבריפים, הדוחות ואישורי המסירה |
 | `DEV_CMD` / `DEV_PORT` / `DEV_URL` | `(npm run dev -- -p 3000)` | שרת הפיתוח הראשי |
 | `WORKER_PORTS` | `3100-3199` | טווח הפורטים של העובדים |
 | `COPY` / `WT_SETUP` | `(node_modules .env.local)` | איך מכינים worktree חדש |
 
 כל האפשרויות, כולל הגדרת פרוקסי, נמצאות ב-[`config.example.env`](config.example.env) (או `lf playbook config`).
 
-כללים לכל הסוכנים של פרויקט אחד נכתבים ב-`~/.config/lexa-flow/<project>.notes.md`. כללים לכל הפרויקטים הם תבניות התפקידים שב-[`roles/`](roles), המקומפלות לתוך התוכנה; עותק ב-`~/.config/lexa-flow/roles/` עוקף תבנית.
+כללים לכל הסוכנים של פרויקט אחד נכתבים ב-`.lexa-flow/notes.md`. כללים לכל הפרויקטים הם תבניות התפקידים שב-[`roles/`](roles), המקומפלות לתוך התוכנה; עותק ב-`~/.config/lexa-flow/roles/` עוקף תבנית.
 
 ## פקודות
 
@@ -180,9 +191,10 @@ cd /path/to/big-project && lf install-skill           # the boss role, in this p
 | `lf merge [--wait] <branch>` | בוס | מעביר ענף מאושר לממזג; עם `--wait` מסתיים ב-`MERGED` או `NOT MERGED` |
 | `lf team-down` / `watch --stop` | בוס | עוצר את הממזג ואת שרת הפיתוח / את כלב השמירה כשהעבודה הסתיימה |
 | `lf restart-dev` | בוס | מפעיל מחדש את שרת הפיתוח במקומו |
-| `lf cleanup-worker <branch> <name>` | בוס | מסיר עובד, סוקר, מרחב, worktree וענף |
+| `lf cleanup-worker <branch>` | בוס | מסיר עובד, סוקר, מרחב, worktree וענף |
 | `lf hints [show\|copy\|diff\|reset]` | בוס | רמזים לפי סוג פרויקט, והעותקים הערוכים של הפרויקט הזה |
 | `lf lessons [add\|rm]` | בוס | לקחים ממשימות קודמות; העובדים והסוקרים מקבלים את הרשימה |
+| `lf trust [--show]` | אתם או הבוס | מאשר את קובץ ההגדרות של הפרויקט אחרי יצירה או שינוי |
 | `lf playbook [boss\|tasks\|config]` | כל אחד | מדפיס את מדריך הבוס, את חוזה המשימות או את תבנית ההגדרות |
 | `lf install-skill [--remove] [target]` | אתם | מתקין או מסיר את ה-skill המצביע |
 | `lf layout` | הכלי עצמו | קורא ועורך את פריסת Herdr, עם גיבויים |
@@ -230,7 +242,7 @@ cd /path/to/big-project && lf install-skill           # the boss role, in this p
 <details>
 <summary><b>מה קורה אם הסשן קורס או שההקשר נדחס?</b></summary>
 
-שום דבר לא הולך לאיבוד. הריצו `lf status`: שלבי הענפים, הפורטים, הסוקרים וה-SHA שנסקרו נמצאים ב-`~/.cache/lexa-flow/<project>/state.json`. ממזג או שרת פיתוח שקרסו יוקמו מחדש על ידי `lf team-up` במקומם הקודם בפריסה.
+שום דבר לא הולך לאיבוד. הריצו `lf status`: שלבי הענפים, הפורטים, הסוקרים וה-SHA שנסקרו נמצאים ב-`.lexa-flow/local/state.json`. ממזג או שרת פיתוח שקרסו יוקמו מחדש על ידי `lf team-up` במקומם הקודם בפריסה.
 </details>
 
 <details>
@@ -264,7 +276,7 @@ lexa-flow/
 
 <div dir="rtl">
 
-קובצי העבודה (`state.json`, דוחות סקירה, לוגים של הכנה, גיבויי פריסה) נשמרים ב-`~/.cache/lexa-flow/<project>/`, ורישום המשימות ב-`~/.local/share/lexa-flow/<project>/`.
+קובצי העבודה (רישום המשימות, `state.json`, דוחות סקירה, לוגים של הכנה, גיבויי פריסה) נשמרים ב-`.lexa-flow/local/` בעותק הראשי של הפרויקט; git מתעלם מהתיקייה. אל תריצו שם `git clean -x`: הוא ימחק את רישום המשימות.
 
 ## רישיון
 

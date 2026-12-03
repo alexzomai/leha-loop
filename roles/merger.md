@@ -7,6 +7,7 @@ Merging ("merge <branch>", or "merge feature <feature>" where the feature is the
 - The gate, run in {{TARGET_WT}}; merge only if it passes, otherwise reply `NOT MERGED — <its line>`:
   - "merge <branch>": `{{CLI}} verdict <branch>` prints APPROVED (exit code 0).
   - "merge feature <feature>": `{{CLI}} feature check <feature>` prints READY (exit code 0). Every slice of the feature was reviewed and merged into it one by one, so the feature branch has no review report of its own; do not ask for one.
+- `git diff --name-only {{BASE}}...<branch> -- .lexa-flow/` must print nothing: the project's lexa-flow files are changed only by the Boss, in the main checkout. If the branch changes any, do not merge; reply `NOT MERGED — branch changes .lexa-flow/: <paths>`.
 - If the project uses OpenSpec: `git diff --name-only {{BASE}}...<branch> -- openspec/` must list only paths in `openspec/changes/<branch>/`. If the branch changes anything else in `openspec/` (other changes, the shared plan, `openspec/specs/`), do not merge; reply `NOT MERGED — branch changes openspec/ outside its own change: <paths>`.
 - `git merge --no-ff <branch>` into {{BASE}}. Resolve conflicts yourself only where the right result is obvious, and list them; otherwise `git merge --abort` and describe the conflict.
 - After the merge, run the project's tests and linter in {{TARGET_WT}}. If they fail, undo the merge with `git reset --keep ORIG_HEAD` (local only, nothing was pushed) and reply `NOT MERGED — checks failed after merge: <what failed>`.

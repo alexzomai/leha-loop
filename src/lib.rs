@@ -9,6 +9,7 @@ mod lessons;
 mod roles;
 mod state;
 mod tasks;
+mod trust;
 mod util;
 
 const HELP: &str = "lf — lexa-flow, feature boss tools (run inside the project's git repository)
@@ -34,11 +35,12 @@ Review and merge
   wait-review [branch]                    worker: wait for the verdict
   verdict <branch>                        APPROVED (0) / STALE (3) / CHANGES (4) / NONE (5)
   merge [--wait] <branch>                 hand an approved branch to the merger; --wait: until MERGED / NOT MERGED
-  cleanup-worker [--abandon] <branch> <name>
+  cleanup-worker [--abandon] <branch> [name]
 
 Instructions
   hints [list] | show [kind...] | copy|diff|reset <kind>   hints by kind of project (PROJECT_KIND), and this project's own copies
   lessons [list] | add [--task <ID>] <text> | rm <number>   what earlier tasks taught; workers and reviewers get them
+  trust [--show]                          approve the project's config (bash that lf executes) after reading it
   playbook [boss|tasks|config]            the Boss's playbook, the task contract, the config template
   install-skill [project|claude|agents|DIR]  offer the boss role in this project (default) or wider
   roles [name]                            list the built-in role templates, or print one
@@ -48,7 +50,9 @@ Other
 
 `lf <command> --help` explains one command: arguments, who runs it, exit codes.
 Errors go to stderr as `lf: <what is wrong and what to do>`; exit code 1 unless the command's help says otherwise, 2 for an unknown command.
-Config: ~/.config/lexa-flow/<repo-folder>.env (template: lf playbook config).
+The project's files are in its repository, in .lexa-flow/: config.env (template: lf playbook config),
+notes.md, lessons.md, hints/ are committed; local/ is this machine's working state and is ignored by git.
+config.env is bash, so it runs only after `lf trust` approved its text.
 `lexa-flow` is the same program under its full name; `lf` is the one the instructions use.";
 
 /// `lf status | head` closes our stdout early. Rust ignores SIGPIPE by default, so the next
@@ -114,6 +118,16 @@ pub fn run() {
             return;
         }
         _ => {}
+    }
+    if cmd == "trust" {
+        // Before the config is read: approving it is what makes reading it possible.
+        match config::locate().and_then(|(repo, _)| trust::main(&repo, rest)) {
+            Ok(code) => std::process::exit(code),
+            Err(e) => {
+                eprintln!("lf: {}", e.msg);
+                std::process::exit(e.code);
+            }
+        }
     }
     let result = config::load().and_then(|ctx| match cmd {
         "status" => cmds::status_cmd(&ctx, rest),

@@ -1,5 +1,7 @@
-//! Project discovery and config. The config stays a bash file in the user's own folder
-//! (`~/.config/lexa-flow/<project>.env`), so existing projects keep working unchanged.
+//! Project discovery and config. Everything of a project lives in its repository, in `.lexa-flow/`:
+//!   config.env, notes.md, lessons.md, hints/   shared, committed with the project
+//!   local/                                     this machine's working state and its own config.env; ignored by git
+//! The config is bash and is executed, so it runs only once the user approved its text (`lf trust`).
 use crate::bail;
 use crate::util::*;
 use std::collections::HashMap;
@@ -9,7 +11,11 @@ pub struct Ctx {
     pub exe: String,
     pub repo: PathBuf,
     pub proj: String,
+    /// `.lexa-flow/` in the main checkout: the project's own lexa-flow files.
+    pub home_dir: PathBuf,
     pub conf: Option<PathBuf>,
+    /// This machine's overrides, read after `conf`: `.lexa-flow/local/config.env`.
+    pub local_conf: Option<PathBuf>,
     pub notes_file: PathBuf,
     pub base: String,
     pub prefix: String,
@@ -26,8 +32,10 @@ pub struct Ctx {
     pub slice_depth: String,
     /// PROJECT_KIND: which hint sets the project's agents get (web, cli, …); empty: none.
     pub kinds: Vec<String>,
-    /// Where edited hints live: <hints_home>/<kind>.md for the user, <hints_home>/<project>/<kind>.md for one project.
+    /// The user's own hints for every project: ~/.config/lexa-flow/hints/<kind>.md.
     pub hints_home: PathBuf,
+    /// This project's edited hints: .lexa-flow/hints/<kind>.md.
+    pub project_hints: PathBuf,
     /// A hint file larger than this many KB is reported (0: never).
     pub max_hint_kb: i64,
     /// What earlier tasks taught, one `- ` line each; workers and reviewers get them.
@@ -60,7 +68,9 @@ pub struct Ctx {
 const DUMP: &str = r#"
 # A config with a syntax error must stop the tool: sourcing it would apply only the lines before the error.
 if [ -n "$1" ]; then bash -n "$1" || exit 3; . "$1"; fi
-for v in REPO_PATH BASE PREFIX WT_ROOT REVIEWS MAX_REVIEW_ROUNDS MERGE_TAB DEV_TAB DEV_NAME DEV_PORT WORKER_PORTS REVIEWER_MODEL WT_SETUP MERGER_RESET NOTES_FILE MAX_PARALLEL_WORKERS MAX_SLICE_LINES SLICE_DEPTH MAX_HINT_KB LESSONS_FILE MAX_LESSONS_KB WORKER_HARNESS MERGER_HARNESS REVIEWER_HARNESS FB_TASK_HOME; do
+# This machine's overrides come second, so they win.
+if [ -n "$2" ]; then bash -n "$2" || exit 4; . "$2"; fi
+for v in BASE PREFIX WT_ROOT REVIEWS MAX_REVIEW_ROUNDS MERGE_TAB DEV_TAB DEV_NAME DEV_PORT WORKER_PORTS REVIEWER_MODEL WT_SETUP MERGER_RESET NOTES_FILE MAX_PARALLEL_WORKERS MAX_SLICE_LINES SLICE_DEPTH MAX_HINT_KB LESSONS_FILE MAX_LESSONS_KB WORKER_HARNESS MERGER_HARNESS REVIEWER_HARNESS FB_TASK_HOME; do
   eval "[ \"\${$v+x}\" ]" && eval "printf 'S\\0%s\\0%s\\0' \"$v\" \"\${$v}\""
 done
 for v in WORKER_CMD MERGER_CMD REVIEWER_CMD DEV_CMD COPY PROJECT_KIND; do
@@ -70,7 +80,8 @@ done
 exit 0
 "#;
 
-pub fn load() -> Res<Ctx> {
+/// The project's main checkout (also when called from a worker's worktree) and the project's name.
+pub fn locate() -> Res<(PathBuf, String)> {
     let repo = match env("FB_REPO") {
         Some(r) => r,
         None => run(&["git", "worktree", "list", "--porcelain"])
@@ -84,16 +95,26 @@ pub fn load() -> Res<Ctx> {
     let repo = PathBuf::from(repo);
     // FB_PROJ separates two repositories that have the same folder name.
     let proj = env("FB_PROJ").unwrap_or_else(|| repo.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
-    // The config is bash and gets executed, so it is read only from the user's own folder,
-    // never from the repository (a cloned repo must not be able to run code through it).
-    let conf = home().join(".config/lexa-flow").join(format!("{proj}.env"));
-    let conf = conf.is_file().then_some(conf);
-    let arg = conf.as_ref().map(|c| show(c)).unwrap_or_default();
-    let o = run(&["bash", "-c", DUMP, "lexa-flow-config", &arg])?;
+    Ok((repo, proj))
+}
+
+pub fn load() -> Res<Ctx> {
+    let (repo, proj) = locate()?;
+    // The project's files are read from the main checkout only, never from a worker's worktree: a
+    // branch must not be able to change the rules of the team that works on it.
+    let home_dir = repo.join(".lexa-flow");
+    let state = home_dir.join("local");
+    // The config is bash and gets executed, and a clone or a merge can change it: it runs only
+    // when the user approved exactly this text.
+    crate::trust::check(&repo)?;
+    let [conf, local_conf] = crate::trust::files(&repo).map(|(_, f)| f.is_file().then_some(f));
+    let arg = |c: &Option<PathBuf>| c.as_ref().map(|c| show(c)).unwrap_or_default();
+    let o = run(&["bash", "-c", DUMP, "lexa-flow-config", &arg(&conf), &arg(&local_conf)])?;
     if !o.ok() {
         // Bash quotes the offending line in its message, and a config line may hold a secret: only the line number is shown.
+        let file = arg(if o.code == 4 { &local_conf } else { &conf });
         let line = regex::Regex::new(r"line (\d+):").unwrap().captures(&o.err).map(|c| format!(" at line {}", &c[1])).unwrap_or_default();
-        bail!("cannot read the project config {arg}: bash syntax error{line}. Nothing was run with it; fix the file and check it with `bash -n {arg}`");
+        bail!("cannot read the project config {file}: bash syntax error{line}. Nothing was run with it; fix the file, check it with `bash -n {file}`, then `lf trust`");
     }
     let mut scalars: HashMap<String, String> = HashMap::new();
     let mut arrays: HashMap<String, Vec<String>> = HashMap::new();
@@ -119,19 +140,14 @@ pub fn load() -> Res<Ctx> {
         get(k, &d.to_string()).parse::<i64>().map_err(|_| fail(format!("{k} must be a number")))
     };
 
-    if let Some(path) = set("REPO_PATH").filter(|v| !v.is_empty())
-        && path != repo {
-            bail!("{arg} belongs to {path}, not {}. Set FB_PROJ=<other-name> for this repository.", show(&repo));
-        }
+
     // SLICE_DEPTH sets how deep features are cut; its size limit applies unless MAX_SLICE_LINES is set.
     let slice_depth = get("SLICE_DEPTH", "normal");
     let Some((_, depth_lines, _)) = DEPTHS.iter().find(|(name, _, _)| *name == slice_depth) else {
         bail!("SLICE_DEPTH must be one of off, coarse, normal, fine (not {slice_depth})");
     };
-    let cfg = home().join(".config/lexa-flow");
-    let state = home().join(".cache/lexa-flow").join(&proj);
     let reviews = PathBuf::from(get("REVIEWS", &show(&state.join("reviews"))));
-    let task_home = PathBuf::from(get("FB_TASK_HOME", &show(&home().join(".local/share/lexa-flow").join(&proj))));
+    let task_home = PathBuf::from(get("FB_TASK_HOME", &show(&state.join("tasks"))));
     let prefix = set("PREFIX").unwrap_or_else(|| format!("{proj}-")); // an explicitly empty prefix is kept
     let mut worker_cmd = arr("WORKER_CMD");
     if worker_cmd.is_empty() {
@@ -169,12 +185,13 @@ pub fn load() -> Res<Ctx> {
     let kinds: Vec<String> = arr("PROJECT_KIND").iter().flat_map(|k| k.split_whitespace().map(String::from).collect::<Vec<_>>()).collect();
     let ctx = Ctx {
         kinds,
-        hints_home: cfg.join("hints"),
+        hints_home: home().join(".config/lexa-flow/hints"),
+        project_hints: home_dir.join("hints"),
         max_hint_kb: num("MAX_HINT_KB", 4)?,
-        lessons_file: PathBuf::from(get("LESSONS_FILE", &show(&cfg.join(format!("{proj}.lessons.md"))))),
+        lessons_file: PathBuf::from(get("LESSONS_FILE", &show(&home_dir.join("lessons.md")))),
         max_lessons_kb: num("MAX_LESSONS_KB", 4)?,
         exe: std::env::current_exe().map(|p| show(&p)).unwrap_or_else(|_| "lf".into()),
-        notes_file: PathBuf::from(get("NOTES_FILE", &show(&cfg.join(format!("{proj}.notes.md"))))),
+        notes_file: PathBuf::from(get("NOTES_FILE", &show(&home_dir.join("notes.md")))),
         base: get("BASE", "main"),
         dev_name: get("DEV_NAME", &format!("{prefix}dev")),
         wt_root: PathBuf::from(get("WT_ROOT", &show(&home().join(".herdr/worktrees").join(&proj)))),
@@ -198,12 +215,17 @@ pub fn load() -> Res<Ctx> {
         merger_harness,
         reviewer_harness,
         boss: env("HC_TERMINAL_ID"),
-        repo, proj, conf, prefix, state, reviews, task_home, worker_cmd, merger_cmd, reviewer_cmd, copy,
+        repo, proj, home_dir, conf, local_conf, prefix, state, reviews, task_home, worker_cmd, merger_cmd, reviewer_cmd, copy,
     };
     if ctx.max_parallel < 1 {
         bail!("MAX_PARALLEL_WORKERS must be positive");
     }
     std::fs::create_dir_all(&ctx.state)?;
+    // local/ ignores itself, so the working state can never be committed by accident.
+    let ignore = ctx.state.join(".gitignore");
+    if !ignore.is_file() {
+        std::fs::write(&ignore, "# lexa-flow's working state on this machine: tasks, reviews, reports, this machine's config.env.\n# Nothing here is committed.\n*\n")?;
+    }
     std::fs::create_dir_all(&ctx.reviews)?;
     crate::state::init(&ctx.state_file).map_err(|_| fail("cannot initialize runtime state safely"))?;
     crate::hints::validate(&ctx)?;

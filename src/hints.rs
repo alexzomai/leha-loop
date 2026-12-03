@@ -4,7 +4,7 @@
 //! They are suggestions, never gates: nothing here may make a command refuse. A worker and a reviewer
 //! get their own section at the end of their rules; the Boss reads everything with `lf hints show`.
 //! A kind's text comes from, in this order:
-//!   1. the project's own copy   ~/.config/lexa-flow/hints/<project>/<kind>.md  (`hints copy`, then edit)
+//!   1. the project's own copy   <repo>/.lexa-flow/hints/<kind>.md              (`hints copy`, then edit; committed with the project)
 //!   2. the user's own file      ~/.config/lexa-flow/hints/<kind>.md            (also how a new kind is added)
 //!   3. the text built into the program
 use crate::bail;
@@ -53,7 +53,7 @@ fn valid_name(kind: &str) -> bool {
     !kind.is_empty() && kind.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') && !kind.starts_with('-')
 }
 fn project_file(ctx: &Ctx, kind: &str) -> PathBuf {
-    ctx.hints_home.join(&ctx.proj).join(format!("{kind}.md"))
+    ctx.project_hints.join(format!("{kind}.md"))
 }
 fn user_file(ctx: &Ctx, kind: &str) -> PathBuf {
     ctx.hints_home.join(format!("{kind}.md"))
@@ -79,15 +79,13 @@ pub fn load(ctx: &Ctx, kind: &str) -> Option<Hint> {
     }
     base(ctx, kind)
 }
-/// Every kind that can be named in PROJECT_KIND: the built-in ones and the user's own files.
+/// Every kind that can be named in PROJECT_KIND: the built-in ones, the user's own files and the project's.
 fn known(ctx: &Ctx) -> Vec<String> {
     let mut all: Vec<String> = BUILT_IN.iter().map(|(k, _)| k.to_string()).collect();
-    if let Ok(dir) = std::fs::read_dir(&ctx.hints_home) {
-        for e in dir.flatten() {
-            let name = e.file_name().to_string_lossy().into_owned();
-            if let Some(kind) = name.strip_suffix(".md").filter(|k| valid_name(k) && !all.iter().any(|a| a == k)) {
-                all.push(kind.to_string());
-            }
+    for e in [&ctx.hints_home, &ctx.project_hints].into_iter().filter_map(|d| std::fs::read_dir(d).ok()).flat_map(|d| d.flatten()) {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if let Some(kind) = name.strip_suffix(".md").filter(|k| valid_name(k) && !all.iter().any(|a| a == k)) {
+            all.push(kind.to_string());
         }
     }
     all
@@ -99,8 +97,9 @@ pub fn validate(ctx: &Ctx) -> Res<()> {
     for k in &ctx.kinds {
         if load(ctx, k).is_none() {
             bail!(
-                "PROJECT_KIND: no hints for the kind \"{k}\". Known kinds: {}. For a kind of your own, write {}",
+                "PROJECT_KIND: no hints for the kind \"{k}\". Known kinds: {}. For a kind of your own, write {} (this project) or {} (every project of yours)",
                 known(ctx).join(", "),
+                project_file(ctx, if valid_name(k) { k } else { "<name>" }).display(),
                 user_file(ctx, if valid_name(k) { k } else { "<name>" }).display()
             );
         }
@@ -228,7 +227,7 @@ pub fn main(ctx: &Ctx, a: &[String]) -> Res<i32> {
             atomic_write(&file, h.text.as_bytes())?;
             // stdout is the path alone, so a script can take it; the explanation goes to stderr
             println!("{}", file.display());
-            eprintln!("wrote it from the {} text: edit this copy; it replaces the {} hints for the project {} only", h.source, h.kind, ctx.proj);
+            eprintln!("wrote it from the {} text: edit this copy; it replaces the {} hints for the project {} only and is committed with the project", h.source, h.kind, ctx.proj);
             eprintln!("keep it under {} KB; `lf hints diff {}` shows what you changed, `lf hints reset {}` goes back", ctx.max_hint_kb, h.kind, h.kind);
         }
         "diff" => {
