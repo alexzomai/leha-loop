@@ -177,6 +177,7 @@ One program, `lf`, written in Rust (`lexa-flow` is the same command under its fu
 | `lf task report <ID> --state <state> --file <report>` | worker | persist evidence and notify the actual coordinator, idempotently |
 | `lf task accept <ID>` | boss | verify reviewed SHA is merged, accept and release queued dependencies |
 | `lf task recover [--apply]` / `resume <ID>` | boss | inspect/reconcile metadata; explicitly resume only a lost worker in its existing checkout |
+| `lf task adopt <branch> --worktree <path> --owns <path>... --brief <file>` | boss | register a branch whose worktree exists and whose worker is gone as a lost task, without starting anything; `resume` then puts a worker into it |
 | `lf mkworker <branch> <name> <task>` | boss | direct launch, registered with conservative whole-repo ownership |
 | `lf babysit <name>` | boss | waits for an agent's turn, recovers from drops, detects blocks |
 | `lf send <name> <text>` | boss | messages an agent so babysit waits for the reply |

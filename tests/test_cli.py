@@ -249,6 +249,82 @@ class TaskTests(unittest.TestCase):
         key=self.add();self.cli('start',key);self.assertFalse(self.calls('run'))
         adopted=self.cli('adopt','legacy','--owns','b.txt');self.assertEqual(adopted['terminal'],'legacy-worker');self.assertFalse(self.calls('run'))
         self.cli('schedule');self.assertEqual(len(self.calls('run')),1)
+    def orphan(self,branch='orphan',file='a.txt'):
+        """A branch with commits and its own worktree, and no worker: work begun before the tool was installed."""
+        wt=self.root/('wt-'+branch);self.git('worktree','add','-qb',branch,str(wt),'main')
+        self.change({'worktree':str(wt)},file,'old work\n');return wt
+    def test_orphaned_branch_is_adopted_as_lost_and_resumed_in_its_worktree(self):
+        wt=self.orphan();head=self.git('rev-parse','HEAD',where=wt);(wt/'a.txt').write_text('unfinished\n')
+        r=self.call('adopt','orphan','--worktree',wt,'--owns','a.txt','--brief',self.brief);t=json.loads(r.stdout)
+        self.assertEqual((t['state'],t['branch'],t['owner'],t['owns'],t['worktree']),('lost','orphan','boss',['a.txt'],str(wt)))
+        self.assertIn(int(t['port']),range(4100,4121));self.assertIn('adopted_orphan',[e['kind'] for e in t['history']])
+        self.assertIn('lf task resume '+t['id'],r.stderr);self.assertFalse(self.calls('run'))
+        # Unmerged work keeps its files: another task on them waits, and recovery leaves the record alone.
+        other=self.add('other','a.txt');self.cli('start',other);self.assertEqual(self.task(other)['state'],'queued');self.assertFalse(self.calls('run'))
+        self.cli('recover','--apply');self.assertEqual(self.task(t['id'])['state'],'lost')
+        self.cli('resume',t['id'],env={'WT_SETUP':'touch setup-ran'});run=self.calls('run')
+        self.assertEqual(len(run),1);self.assertEqual(run[0][run[0].index('--cwd')+1],str(wt));self.assertIn('Fixture bounded task',run[0][-1])
+        self.assertFalse((wt/'setup-ran').exists());self.assertEqual(self.git('rev-parse','HEAD',where=wt),head);self.assertEqual((wt/'a.txt').read_text(),'unfinished\n')
+        n=self.task(t['id']);self.assertEqual((n['state'],n['worktree'],n['port'],n['worker']),('working',str(wt),t['port'],'w-orphan'))
+        self.assertEqual(run[0][run[0].index('--name')+1],'w-orphan');self.assertIn('its terminal will be w-orphan',r.stderr);self.assertIn('lf task scope '+t['id'],r.stderr)
+        # From here it is an ordinary task: report, review, verdict.
+        # The worker asks for its review from its own folder, which is not under WT_ROOT, without naming the branch.
+        self.git('commit','-qam','finish',where=wt);self.report_as(n,'ready_for_review')
+        db=self.db();db[n['terminal']]['status']['state']='idle';db[n['terminal']]['labels'].update({'herdr.space':'worker-space','herdr.tab':'worker-tab'});self.db(db)
+        self.call('orphan',cmd='review-ok')
+        def here(cmd,where):return subprocess.run([BIN,cmd],cwd=where,env={**self.env,'HC_TERMINAL_ID':n['terminal']},text=True,capture_output=True,timeout=30)
+        r=here('review',wt);self.assertEqual(r.returncode,0,r.stderr);self.assertEqual(self.calls('run')[-1][self.calls('run')[-1].index('--name')+1],'fixture-review-orphan')
+        r=here('review',self.repo);self.assertEqual(r.returncode,1);self.assertIn('usage: lf review [branch]',r.stderr)
+        # A second launch of the same task does get a new terminal name.
+        self.finish_terminal(n);self.cli('recover','--apply');self.cli('resume',t['id']);self.assertEqual(self.task(t['id'])['worker'],'w-orphan-r2')
+    def test_adopting_an_orphan_refuses_what_it_cannot_verify(self):
+        wt=self.orphan();base=['adopt','orphan','--worktree',wt,'--owns','a.txt','--brief',self.brief]
+        def refused(args,*words,env=None):
+            r=self.call(*args,ok=False,env=env);self.assertEqual(r.returncode,1)
+            for w in words:self.assertIn(w,r.stderr)
+        refused(['adopt','orphan','--owns','a.txt'],'no legacy worker record','--worktree')
+        refused(['adopt','orphan','--worktree',wt,'--owns','a.txt'],'--brief is required')
+        refused(['adopt','orphan','--worktree',wt,'--brief',self.brief],'--owns is required')
+        refused(['adopt','nobranch','--worktree',wt,'--owns','a.txt','--brief',self.brief],'no branch nobranch')
+        refused(['adopt','orphan','--worktree',self.root/'nowhere','--owns','a.txt','--brief',self.brief],'no such directory')
+        # Another branch in the worktree, the main checkout, a folder outside the repository, another repository.
+        self.git('branch','side','main');refused(['adopt','side','--worktree',wt,'--owns','a.txt','--brief',self.brief],'holds the branch orphan, not side')
+        refused(['adopt','main','--worktree',self.repo,'--owns','a.txt','--brief',self.brief],'is the main checkout')
+        plain=self.root/'plain';plain.mkdir();refused(['adopt','orphan','--worktree',plain,'--owns','a.txt','--brief',self.brief],'is not a worktree of this repository')
+        alien=self.root/'alien';alien.mkdir();self.git('init','-q','-b','orphan',where=alien);self.git('-c','commit.gpgsign=false','commit','-q','--allow-empty','-m','x',where=alien)
+        refused(['adopt','orphan','--worktree',alien,'--owns','a.txt','--brief',self.brief],'is not a worktree of this repository')
+        # What the branch already changed must be owned.
+        refused(['adopt','orphan','--worktree',wt,'--owns','b.txt','--brief',self.brief],'outside --owns','a.txt')
+        refused(base+['--port','0'],'--port must be a port number')
+        # Never over a running agent: one that works in the checkout, one labelled with the branch, one recorded for it.
+        agent={'address':'t9','name':'someone','state':'live','status':{'state':'working','app':'claude-code'},'labels':{}};clean=self.db()
+        self.db({**clean,'t9':{**agent,'cwd':str(wt)}});refused(base,'not an orphan','someone')
+        self.db({**clean,'t9':{**agent,'labels':{'lexa.branch':'orphan','lexa.project':'fixture'}}});refused(base,'not an orphan')
+        self.db({**clean,'t9':agent});self.cli('list');(self.local/'state.json').write_text(json.dumps({'orphan':{'worker':'someone','term':'t9','parent':'boss','wt':str(wt),'port':'4110','phase':'working'}}))
+        refused(base,'not an orphan','lf task adopt orphan --owns');self.db(clean);(self.local/'state.json').unlink()
+        # The Boss itself may have been opened in that folder; a kept shell in the checkout is not an agent.
+        self.db({**clean,'boss':{**clean['boss'],'cwd':str(wt)}});refused(base+['--port','0'],'--port must be a port number')
+        self.db({**clean,'t9':{**agent,'cwd':str(wt),'status':None,'argv':['/bin/bash']}});self.assertEqual(self.cli('list'),[])
+        # Ownership and ports of unfinished tasks are respected.
+        held=self.launch(self.add('holder','a.txt'));refused(base,'owned by unfinished tasks',held['id'])
+        both=self.orphan('second','c.txt');second=['adopt','second','--worktree',both,'--owns','c.txt','--brief',self.brief]
+        refused(second+['--port',held['port']],'is held by another worker')
+        refused(second+['--name','w-holder'],'already uses that branch or terminal name')
+        self.assertEqual([x['branch'] for x in self.cli('list')],['holder']);self.assertEqual(len(self.calls('run')),1)
+        t=self.cli(*second,'--port','4119','--name','second-worker');self.assertEqual((t['state'],t['port'],t['worker']),('lost','4119','second-worker'))
+        refused(second,'already uses that branch')
+    def test_orphan_with_a_stale_runtime_record_does_not_hold_other_launches_back(self):
+        wt=self.orphan();self.cli('list')
+        (self.local/'state.json').write_text(json.dumps({'orphan':{'worker':'gone','term':'t77','parent':'boss','wt':str(wt),'port':'4110','phase':'working'}}))
+        other=self.add('other','b.txt');self.cli('start',other);self.assertFalse(self.calls('run'))
+        t=self.cli('adopt','orphan','--worktree',wt,'--owns','a.txt','--brief',self.brief);self.assertEqual(t['state'],'lost')
+        self.cli('schedule');self.assertEqual(len(self.calls('run')),1);self.assertEqual(self.task(other)['state'],'working')
+        self.cli('resume',t['id']);self.assertEqual(self.task(t['id'])['state'],'working')
+    def test_a_slice_of_a_feature_can_be_adopted_as_an_orphan(self):
+        self.call('add','big',cmd='feature');wt=self.root/'wt-part';self.git('worktree','add','-qb','big-part',str(wt),'big')
+        self.change({'worktree':str(wt)},'a.txt','slice\n')
+        t=self.cli('adopt','big-part','--worktree',wt,'--owns','a.txt','--brief',self.brief,'--into','big')
+        self.assertEqual((t['state'],t['base'],t['into']),('lost','big','big'))
     def test_cache_loss_does_not_lose_registry(self):
         t=self.launch(self.add());shutil.rmtree(self.local);self.assertEqual(self.task(t['id'])['terminal'],t['terminal'])
     def test_cache_loss_does_not_reuse_another_tasks_reserved_port(self):

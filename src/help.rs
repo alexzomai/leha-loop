@@ -61,6 +61,7 @@ lf task start <ID> | schedule | list | show <ID> | features
 lf task report <ID> --state <state> --file <report.md>
 lf task accept <ID>
 lf task recover [--apply] | resume <ID> | adopt <branch> --owns PATH... [--brief FILE]
+lf task adopt <branch> --worktree PATH --owns PATH... --brief FILE [--port N] [--name TERMINAL] [--into FEATURE]
 lf task scope <ID> --owns PATH... | brief <ID> --file FILE | cancel <ID> | deliver [--retry-uncertain]
 Durable task registry. Output is JSON. <ID> is T0001…, or a branch name (its newest task).
   add       Boss. Records a task; nothing starts. --quiet prints only the new ID (for --depends-on
@@ -80,6 +81,17 @@ Durable task registry. Output is JSON. <ID> is T0001…, or a branch name (its n
   recover   Boss. Read-only plan against live terminals; --apply reconciles metadata, launches nothing.
   resume    Boss. A new worker in a lost task's existing checkout; never when a worker is still live.
   adopt     Boss. Registers a worker started before durable tasks, without touching it.
+            With --worktree: registers an orphan, a branch whose worktree exists and whose worker is gone
+            (work begun before lf was installed, or a closed worker with no record left). Nothing starts:
+            the task is recorded as `lost`, owned by you, with that checkout and a port (--port, or a free
+            one from WORKER_PORTS); it holds its --owns paths and a slot until `task resume <ID>` starts a
+            worker there (no COPY or WT_SETUP again, commits and uncommitted files kept) or `task cancel`.
+            --brief says what the branch is for; the resumed worker starts from it. Refused (exit 1) when
+            the path is not a worktree of this repository, is the main checkout or holds another branch;
+            when a live agent works on the branch or in that folder; when the branch already changed files
+            outside --owns (they are listed); when an unfinished task owns the same paths or the port.
+            A branch without a worktree gets one first: git worktree add <path> <branch>.
+            The worker's terminal is --name (default w-<branch>); `task scope <ID> --owns ...` changes the paths later.
   brief     Boss. Replaces the brief of a task that has not started (todo or queued). A started worker
             already has its brief: send it the change with `lf send`.
   cancel    Boss. Metadata only; refuses while the worker or its reviewer is live.

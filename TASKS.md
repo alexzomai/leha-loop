@@ -101,6 +101,15 @@ lf task adopt existing-branch --owns src/specific-area/ --brief /path/to/origina
 
 It uses the actual native parent/recorded owner, terminal and checkout. It does not infer ownership from UI focus. Supply accurate scopes, and inspect the existing task/report before adopting its current phase; a legacy task must still pass the ready/approved/accept gates. Do not fabricate an approval to migrate it.
 
+A branch whose worker is gone (work begun before `lf` was installed in the project, or a terminal that was closed and left no record) is an orphan. It is registered with its worktree, and nothing is started:
+
+```sh
+lf task adopt existing-branch --worktree /path/to/its/worktree --owns src/specific-area/ --brief /path/to/brief.md [--port N] [--name terminal] [--into feature]
+lf task resume <ID>      # a worker in that checkout; commits and uncommitted files are kept, COPY and WT_SETUP do not run again
+```
+
+The task is recorded as `lost`, owned by the Boss that ran the command, and holds its paths and a slot until it is resumed or cancelled. `adopt --worktree` refuses a path that is not a worktree of this repository, the main checkout, a worktree that holds another branch, a branch that a live agent works on (recorded for it, labelled with it, or running in that folder), files the branch already changed outside `--owns` (it lists them), and paths or a port held by an unfinished task. After `resume` it is an ordinary task: report, review, verdict, merge, accept. A branch without a worktree gets one first: `git worktree add <path> <branch>`.
+
 Recovery is inspection-first:
 
 ```sh
@@ -111,20 +120,10 @@ lf task resume T0001      # explicit new worker in its existing checkout, only i
 
 A live worker is left running. A launch that reached Core but lost its reply is found by task/project labels and can be reattached without launching another. Multiple matching live terminals or an unknown live program require inspection, not a guessed restart. A Core connection failure never marks everything lost.
 
-An explicit resume keeps the original worktree, branch, commits, dirty files and port; it does not run setup/copy/reset again. It creates a new terminal name and uses the explicitly resuming coordinator as parent; it does not reparent or kill an old shell. Missing/mismatched checkouts require manual investigation; they are not recreated automatically. Resumed workers inspect existing work before continuing.
+An explicit resume keeps the original worktree, branch, commits, dirty files and port; it does not run setup/copy/reset again. A relaunched worker gets a new terminal name (`<name>-r<attempt>`; an adopted orphan, never launched before, starts under its own name) and the explicitly resuming coordinator as parent; it does not reparent or kill an old shell. Missing/mismatched checkouts require manual investigation; they are not recreated automatically. Resumed workers inspect existing work before continuing.
 
 `lf task cancel <ID>` is metadata-only. It never kills or deletes anything and refuses while a worker/reviewer is live or a merge is underway. Finish/stop work using the existing authorized cleanup workflow first; destructive `lf cleanup-worker --abandon` still requires the user's consent. Cancellation does not satisfy dependencies.
 
 `lf task brief <ID> --file <brief.md>` replaces the brief of a task that has not started (todo or queued); a started worker already has its copy.
 
 `lf task scope <ID> --owns <path> ...` is an explicit coordinator-only scope correction; it refuses a new conflict with another active task. It does not authorize changing another task's files.
-
-## Validation
-
-```sh
-cargo build && cargo test       # unit tests: state files, ownership paths, shell detection
-python3 tests/test_cli.py       # the built binary end to end: queue, slices, review, merge, recovery
-cargo clippy --all-targets
-```
-
-The end-to-end tests use disposable Git repos/worktrees and a fake hc. They cover queue limits, scope exclusion, review/merge acceptance, idempotent reports, uncertain delivery, cache loss, recovery, live-worker duplicate prevention, preserved dirty work on resume, metadata-only adoption, concurrency and corrupt-state refusal. They do not run real agents, merge user branches, approve prompts or exercise an external provider.

@@ -38,9 +38,15 @@ fn worktree_of(ctx: &Ctx, branch: &str) -> PathBuf {
     Some(sget(ctx, branch, "wt")).filter(|w| !w.is_empty()).map(PathBuf::from).unwrap_or_else(|| ctx.wt_root.join(branch))
 }
 /// The branch of the worktree we are in (a worker runs commands from its own worktree).
+/// The branch of the worktree the command runs in; None in the main checkout, where a branch must be named.
+/// A worker's worktree is not always under WT_ROOT: an adopted branch keeps the folder it had.
 fn cwd_branch(ctx: &Ctx) -> Option<String> {
-    let cwd = std::env::current_dir().ok()?;
-    cwd.starts_with(&ctx.wt_root).then(|| must(&["git", "rev-parse", "--abbrev-ref", "HEAD"]).ok()).flatten()
+    let real = |dir: &str| std::fs::canonicalize(dir).ok();
+    let top = must(&["git", "rev-parse", "--show-toplevel"]).ok()?;
+    if real(&top)? == real(&show(&ctx.repo))? {
+        return None;
+    }
+    must(&["git", "branch", "--show-current"]).ok().filter(|b| !b.is_empty())
 }
 fn short(ctx: &Ctx, r: &str) -> String {
     git(&ctx.repo, &["rev-parse", "--short", r]).unwrap_or_default()
@@ -319,14 +325,7 @@ pub fn mkworker(ctx: &Ctx, b: &str, n: &str, brief: &Path, launch: Option<Launch
     // A port no other worker holds and nothing listens on
     let mut port = launch.as_ref().filter(|l| l.resume).map(|l| l.port.clone()).unwrap_or_default();
     if port.is_empty() {
-        let (lo, hi) = ctx.worker_ports.split_once('-').unwrap_or((&ctx.worker_ports, &ctx.worker_ports));
-        let mut taken: Vec<String> = state::load(&ctx.state_file)?.values().map(|v| text(v, "port")).collect();
-        taken.extend(reg.ports()?);
-        let range = lo.parse::<u16>().unwrap_or(0)..=hi.parse::<u16>().unwrap_or(0);
-        port = range.into_iter().find(|p| !taken.contains(&p.to_string()) && !port_busy(*p)).map(|p| p.to_string()).unwrap_or_default();
-    }
-    if port.is_empty() {
-        bail!("no free port in WORKER_PORTS={}", ctx.worker_ports);
+        port = free_port(ctx, &reg)?;
     }
 
     let task_id = reg.reserve(b, n, brief, &parent, launch.as_ref())?;
@@ -1129,6 +1128,18 @@ pub fn status_cmd(ctx: &Ctx, _: &[String]) -> Res<i32> {
         println!("\n== {} is {up} commits ahead of origin", ctx.base);
     }
     Ok(0)
+}
+
+/// A port from WORKER_PORTS that no other worker holds and nothing listens on.
+pub fn free_port(ctx: &Ctx, reg: &Reg) -> Res<String> {
+    let (lo, hi) = ctx.worker_ports.split_once('-').unwrap_or((&ctx.worker_ports, &ctx.worker_ports));
+    let mut taken: Vec<String> = state::load(&ctx.state_file)?.values().map(|v| text(v, "port")).collect();
+    taken.extend(reg.ports()?);
+    let range = lo.parse::<u16>().unwrap_or(0)..=hi.parse::<u16>().unwrap_or(0);
+    match range.into_iter().find(|p| !taken.contains(&p.to_string()) && !port_busy(*p)) {
+        Some(p) => Ok(p.to_string()),
+        None => bail!("no free port in WORKER_PORTS={}", ctx.worker_ports),
+    }
 }
 
 // ---- babysit ----

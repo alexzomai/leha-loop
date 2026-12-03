@@ -182,6 +182,7 @@ cd /path/to/big-project && lf install-skill           # the boss role, in this p
 | `lf task report <ID> --state <state> --file <report>` | עובד | שומר את התוצאה ומודיע למתאם, באופן אידמפוטנטי |
 | `lf task accept <ID>` | בוס | מוודא שה-SHA שנסקר מוזג, מקבל את המשימה ומשחרר את התלויות בה |
 | `lf task recover [--apply]` / `resume <ID>` | בוס | בדיקה ויישור של המטא-דאטה; חידוש מפורש של עובד שאבד, ב-worktree הקיים שלו |
+| `lf task adopt <branch> --worktree <path> --owns <path>... --brief <file>` | בוס | רישום ענף שיש לו worktree ואין לו עובד כמשימה שאבדה, בלי להפעיל דבר; לאחר מכן `resume` מפעיל בו עובד |
 | `lf mkworker <branch> <name> <task>` | בוס | הפעלה ישירה; הבעלות היא על כל המאגר |
 | `lf babysit <name>` | בוס | מחכה לתור של סוכן, מתאושש מנפילות, מזהה חסימות |
 | `lf send <name> <text>` | בוס | שולח הודעה לסוכן כך ש-babysit יחכה לתשובה |

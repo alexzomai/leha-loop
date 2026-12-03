@@ -741,8 +741,13 @@ impl<'a> Reg<'a> {
             let owner = live_address(env("FB_PARENT").or_else(|| env("HC_TERMINAL_ID")))?;
             let task = &mut data["tasks"][id.as_str()];
             task["owner"] = json!(owner);
-            let short: String = text(task, "worker").chars().take(22).collect();
-            task["worker"] = json!(format!("{short}-r{}", task["attempts"].as_i64().unwrap_or(0) + 1));
+            // A relaunch gets a new terminal name, the old one may still be on screen. A task that was
+            // never launched (an adopted orphan) starts under the name it was given.
+            let attempts = task["attempts"].as_i64().unwrap_or(0);
+            if attempts > 0 || truthy(&task["terminal"]) {
+                let short: String = text(task, "worker").chars().take(22).collect();
+                task["worker"] = json!(format!("{short}-r{}", attempts + 1));
+            }
             task.as_object_mut().unwrap().remove("approved_sha");
             let claim = self.claim(&mut data, &id, true)?;
             self.save(&data)?;
@@ -864,7 +869,9 @@ impl<'a> Reg<'a> {
     /// Register a worker started before durable tasks, without touching it.
     pub fn adopt(&self, branch: &str, owned: &[String], brief: Option<&str>) -> Res<Value> {
         let runtime = self.runtime()?;
-        let Some(entry) = runtime.get(branch).filter(|e| truthy(&e["term"])) else { bail!("no legacy worker record for that branch") };
+        let Some(entry) = runtime.get(branch).filter(|e| truthy(&e["term"])) else {
+            bail!("no legacy worker record for that branch. If its worker is gone and the branch has a worktree, register it as an orphan: lf task adopt {branch} --worktree <path> --owns <path>... --brief <file>")
+        };
         let terminal = hc_json(&["get", &text(entry, "term")])?;
         if !is_live(&terminal) || is_shell(&terminal) || !verified(&terminal) {
             bail!("legacy worker is not a verified live agent");
@@ -894,6 +901,98 @@ impl<'a> Reg<'a> {
         self.check_checkout(&snapshot)?;
         Self::event(&mut data["tasks"][id.as_str()], "adopted_metadata_only", json!({}));
         self.save(&data)?;
+        Ok(data["tasks"][id.as_str()].clone())
+    }
+
+    /// Registers a branch whose worktree exists and whose worker is gone (work begun before the tool
+    /// was installed, or a worker whose records were lost). Metadata only: the task is recorded as
+    /// `lost` and nothing is launched; `task resume` then starts a worker in that checkout.
+    #[allow(clippy::too_many_arguments)]
+    pub fn adopt_orphan(&self, branch: &str, worktree: &str, owned: &[String], brief: Option<&str>, port: Option<&str>, name: Option<&str>, into: Option<&str>) -> Res<Value> {
+        let Some(brief) = brief else { bail!("--brief is required with --worktree: write what the branch is for, the resumed worker starts from it") };
+        if owned.is_empty() {
+            bail!("--owns is required");
+        }
+        if !branch_exists(&self.ctx.repo, branch) {
+            bail!("no branch {branch}");
+        }
+        // The checkout: a worktree of this repository, not the main checkout, holding this branch.
+        let real = |dir: &Path| std::fs::canonicalize(dir).ok();
+        let common = |dir: &Path| git(dir, &["rev-parse", "--path-format=absolute", "--git-common-dir"]).ok().and_then(|c| real(p(&c)));
+        let Some(wt) = real(p(worktree)).filter(|w| w.is_dir()) else { bail!("--worktree {worktree}: no such directory") };
+        if common(&wt).is_none() || common(&wt) != common(&self.ctx.repo) {
+            bail!("{} is not a worktree of this repository ({}): `git worktree list` shows them", wt.display(), self.ctx.repo.display());
+        }
+        if real(&self.ctx.repo) == Some(wt.clone()) {
+            bail!("{} is the main checkout: a worker never works there. Give the branch its own worktree first: git worktree add <path> {branch}", wt.display());
+        }
+        let holds = git(&wt, &["branch", "--show-current"]).unwrap_or_default();
+        if git(&wt, &["rev-parse", "--show-toplevel"]).ok().and_then(|t| real(p(&t))) != Some(wt.clone()) || holds != branch {
+            bail!("{} holds {}, not {branch}", wt.display(), if holds.is_empty() { "no branch (detached or not a checkout's top folder)".to_string() } else { format!("the branch {holds}") });
+        }
+        let owner = live_address(env("FB_PARENT").or_else(|| env("HC_TERMINAL_ID")))?;
+        // Never over a running agent: one recorded for the branch, labelled with it, or working in the checkout.
+        // The Boss that runs this command is not that agent, wherever its own terminal was opened.
+        let runtime = self.runtime()?;
+        let recorded = runtime.get(branch).map(|e| text(e, "term")).unwrap_or_default();
+        let busy: Vec<String> = self
+            .snapshot()?
+            .iter()
+            .filter(|t| is_live(t) && !is_shell(t))
+            .filter(|t| {
+                let cwd = text(t, "cwd");
+                (!recorded.is_empty() && (t["address"] == recorded.as_str() || t["name"] == recorded.as_str()))
+                    || (label_of(t, "lexa.branch") == branch && label_of(t, "lexa.project") == self.ctx.proj)
+                    || (t["address"] != owner.as_str() && !cwd.is_empty() && real(p(&cwd)).is_some_and(|c| c.starts_with(&wt)))
+            })
+            .map(|t| Some(text(t, "name")).filter(|n| !n.is_empty()).unwrap_or_else(|| text(t, "address")))
+            .collect();
+        if !busy.is_empty() {
+            bail!("{branch} is not an orphan: a live agent works on it ({}). A running worker from before the registry is adopted without --worktree: lf task adopt {branch} --owns <path>...", busy.join(", "));
+        }
+        let name = name.map(String::from).unwrap_or_else(|| {
+            let clean: String = branch.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '-' }).take(30).collect();
+            format!("w-{clean}")
+        });
+        let _guard = self.lock("registry")?;
+        let mut data = self.read()?;
+        let port = match port {
+            Some(given) => {
+                if !given.parse::<u32>().is_ok_and(|n| (1..=65535).contains(&n)) {
+                    bail!("--port must be a port number, 1-65535");
+                }
+                let held = tasks(&data).any(|t| is(t, ACTIVE) && t["port"] == given) || runtime.iter().any(|(b, e)| b != branch && e["port"] == given);
+                if held {
+                    bail!("port {given} is held by another worker; leave --port out to get a free one from WORKER_PORTS");
+                }
+                given.to_string()
+            }
+            None => cmds::free_port(self.ctx, self)?,
+        };
+        let id = self.add(&mut data, branch, &name, p(brief), owned, &owner, &[], into)?;
+        let (base, owns) = (text(&data["tasks"][id.as_str()], "base"), strings(&data["tasks"][id.as_str()]["owns"]));
+        // What the branch already changed must be inside the declared ownership, as for any task.
+        let wts = show(&wt);
+        let changed = must(&["git", "-C", &wts, "diff", "--name-only", "-z", &format!("{base}...HEAD")])?;
+        let outside: Vec<&str> = changed.split('\0').filter(|f| !f.is_empty() && !overlap(&owns, &[f.to_string()])).collect();
+        if !outside.is_empty() {
+            bail!("{branch} already changed files outside --owns (against {base}): {}. Add them to --owns, or `.` for the whole repository", outside.join(", "));
+        }
+        let held: Vec<String> = tasks(&data).filter(|t| t["id"] != id.as_str() && is(t, ACTIVE) && overlap(&owns, &strings(&t["owns"]))).map(|t| format!("{} {}", text(t, "id"), text(t, "branch"))).collect();
+        if !held.is_empty() {
+            bail!("these paths are owned by unfinished tasks: {}. Finish or cancel them first, or narrow --owns", held.join(", "));
+        }
+        let task = &mut data["tasks"][id.as_str()];
+        task["state"] = json!("lost");
+        task["worktree"] = json!(wts);
+        task["port"] = json!(port);
+        Self::event(task, "adopted_orphan", json!({"worktree": wts}));
+        self.save(&data)?;
+        // A stale runtime record of the branch now belongs to this task, so it does not hold new launches back.
+        if runtime.contains_key(branch) {
+            state::set(&self.ctx.state_file, branch, &[("task_id", &id)])?;
+        }
+        eprintln!("{id}: {branch} is registered as lost, nothing was started. Start a worker in {wts} with: lf task resume {id} (its terminal will be {name}). Change the owned paths later with: lf task scope {id} --owns <path>...");
         Ok(data["tasks"][id.as_str()].clone())
     }
 
@@ -1038,11 +1137,12 @@ const USAGE: &str = "usage: lf task add --branch B --name N --brief FILE --owns 
        lf task show|start|resume|accept|cancel <ID>
        lf task report <ID> --state <state> --file <report.md>
        lf task scope <ID> --owns PATH... | brief <ID> --file FILE
-       lf task adopt <branch> --owns PATH... [--brief FILE]";
+       lf task adopt <branch> --owns PATH... [--brief FILE]
+       lf task adopt <branch> --worktree PATH --owns PATH... --brief FILE [--port N] [--name N] [--into FEATURE]";
 
 pub fn main(ctx: &Ctx, argv: &[String]) -> Res<i32> {
     let Some(cmd) = argv.first() else { bail!("{USAGE}") };
-    let a = Args::parse(&argv[1..], &["--branch", "--name", "--brief", "--owns", "--owner", "--depends-on", "--into", "--state", "--file"], &["--apply", "--retry-uncertain", "--quiet"])?;
+    let a = Args::parse(&argv[1..], &["--branch", "--name", "--brief", "--owns", "--owner", "--depends-on", "--into", "--state", "--file", "--worktree", "--port"], &["--apply", "--retry-uncertain", "--quiet"])?;
     let quiet = a.flags.iter().any(|f| f == "--quiet");
     if quiet && cmd != "add" {
         bail!("--quiet is for `lf task add` only: it prints the new task's ID instead of the task");
@@ -1085,7 +1185,10 @@ pub fn main(ctx: &Ctx, argv: &[String]) -> Res<i32> {
         }
         "scope" => r.change_scope(a.pos(0, "ID")?, &a.all("--owns"))?,
         "brief" => r.change_brief(a.pos(0, "ID")?, p(&a.need("--file")?))?,
-        "adopt" => r.adopt(a.pos(0, "branch")?, &a.all("--owns"), a.one("--brief").as_deref())?,
+        "adopt" => match a.one("--worktree") {
+            Some(wt) => r.adopt_orphan(a.pos(0, "branch")?, &wt, &a.all("--owns"), a.one("--brief").as_deref(), a.one("--port").as_deref(), a.one("--name").as_deref(), a.one("--into").as_deref())?,
+            None => r.adopt(a.pos(0, "branch")?, &a.all("--owns"), a.one("--brief").as_deref())?,
+        },
         "deliver" => r.deliver_pending(a.flags.iter().any(|f| f == "--retry-uncertain"))?,
         "cancel" => r.cancel(a.pos(0, "ID")?)?,
         _ => bail!("{USAGE}"),
