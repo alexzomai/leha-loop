@@ -48,6 +48,7 @@ tests/docker/run.sh down           # remove the container and its home
 | `src/cmds.rs` | everything else: `mkworker`, `review`, `verdict`, `merge`, `feature`, `cleanup-worker`, `watch`, `babysit`, `status`, team |
 | `src/layout.rs` | the Herdr app layout document |
 | `src/hints.rs` + `hints/*.md` | hints by kind of project (`PROJECT_KIND`), per-project copies, the size warning, `hints` CLI |
+| `src/lessons.rs` | lessons kept from earlier tasks (`<project>.lessons.md`), their block in the worker's and reviewer's rules, `lessons` CLI |
 | `src/roles.rs` + `roles/*.md` | role templates and the Boss's playbook (`roles/boss.md`), compiled into the binary; `playbook`, `install-skill` |
 | `tests/test_cli.py` | the fake `hc` and every end-to-end test |
 | `tests/docker/` | the sandbox for real agents: `run.sh`, the image, the toy project and its request |
@@ -64,6 +65,7 @@ tests/docker/run.sh down           # remove the container and its home
 - **One program per machine, one pointer per project.** `install-skill` defaults to the current project so that lexa-flow never changes how the user's other projects are worked on; keep that default. Instructions live in the binary so they cannot drift from the commands: the playbook, `TASKS.md` and `config.example.env` are compiled in (`lf playbook [boss|tasks|config]`). Never put playbook content into `SKILL.md`; it stays a pointer that needs no update when the playbook changes.
 - **The README exists in three languages.** `README.md` is the source; a change to it goes into `README.ru.md` and `README.he.md` in the same change.
 - **Hints stay hints.** `hints/<kind>.md` holds suggestions for the Boss, the worker and the reviewer of one kind of project. No command may refuse or change its exit code because of a hint, and the core roles must stay free of advice that fits only one kind of project (put it in that kind's file). A file has a `# <kind> — <what it is>` title and `## Boss`, `## Worker`, `## Reviewer` sections of 4-9 short bullets; a unit test checks this and the size. A new kind is a file in `hints/`, a line in `BUILT_IN` in `src/hints.rs`, and the lists in the READMEs, `config.example.env` and `roles/boss.md`.
+- **Lessons are knowledge, not gates.** The Boss writes them, workers and reviewers read them; no command may refuse or change its exit code because of one, and the file stays plain text a person can edit (one `- ` line per lesson, other lines ignored).
 - **Templates fail loudly.** An unknown `{{VAR}}` in a role is an error. New variables are passed in `render(...)` where the role is used.
 - **No new runtime dependencies** without a reason: the tool needs `git`, `bash` (for the config and `WT_SETUP`) and `hc`. Python is for the tests only.
 - **Secrets** are never printed, logged or put in briefs, reports or test fixtures.

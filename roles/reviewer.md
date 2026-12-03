@@ -14,4 +14,6 @@ Rules for every review:
 
 {{HINTS}}
 
+{{LESSONS}}
+
 {{NOTES}}

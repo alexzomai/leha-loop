@@ -5,7 +5,7 @@ pub fn of(cmd: &str) -> Option<&'static str> {
     Some(match cmd {
         "status" => "lf status
 Boss. Read-only summary: config, which program plays each role (`Agents:`), the kind of project and its
-hints (`Kind:`), the project's slicing depth, project terminals, branches in work with their verdicts, durable tasks,
+hints (`Kind:`), the lessons kept from earlier tasks (`Lessons:`), the project's slicing depth, project terminals, branches in work with their verdicts, durable tasks,
 features and slices, worktrees, branches not merged into BASE, OpenSpec changes, unpushed commits.
 Use it after a restart or context compaction instead of relying on memory.",
         "team-up" => "lf team-up
@@ -150,6 +150,21 @@ the agent to run `lf playbook`:
   DIR      any other skills directory, e.g. <repository>/.agents/skills/lexa-flow
 --remove takes the skill away again. Replaces an older lexa-flow skill; refuses a foreign SKILL.md
 unless --force. Safe to rerun.",
+        "lessons" => "lf lessons [list]
+lf lessons add [--task <ID or branch>] <text>
+lf lessons rm <number>
+Boss. Lessons are what earlier tasks of this project taught: where a solved problem's solution lives,
+an approach that did not work and why, a quirk of the project that cost a review round. Every worker
+gets them at the end of its rules, so it does not solve a solved problem again; its reviewer gets them too.
+  list   (default) the lessons with their numbers
+  add    keeps one: one or two sentences (at most 400 characters) that name the path or the condition.
+         --task records where it came from. The same text twice is kept once. Add it after the branch
+         is merged or the user decided, not from a review finding that may still be overturned.
+  rm     removes one by its number: it no longer holds, or the code, a test or the docs now say it
+They live in ~/.config/lexa-flow/<project>.lessons.md (LESSONS_FILE), one `- ` line each; the file may be
+edited by hand. A file over MAX_LESSONS_KB (default 4) is reported here, by `lf status` and at a
+worker's start, and is still used. Lessons never make a command refuse.
+`lf cleanup-worker` and `lf feature cleanup` remind you when a branch took several review rounds.",
         "hints" => "lf hints [list]
 lf hints show [kind...]
 lf hints copy <kind>

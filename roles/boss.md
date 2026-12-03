@@ -23,6 +23,16 @@ Everything goes through one command-line tool, `lf`, run from the project's fold
 - Keep a copy short: every worker and every reviewer reads it. `lf status` and `lf hints` warn when a file is over `MAX_HINT_KB`; shorten it then.
 - Rules that must hold (what is forbidden, how to check live) are not hints: they go in the project notes.
 
+## Lessons
+
+A lesson is what a task of this project taught that the next worker would otherwise have to find out again. Its first reader is a worker: it should not solve a solved problem a second time or walk into a dead end someone already found. Every worker gets the lessons at the end of its rules, and its reviewer gets the same list; do not copy them into briefs.
+
+- Worth keeping: where the solution to a problem already lives ("retries with backoff are in `net/retry.py`; use it, do not write another"), an approach that was tried and does not work, with the reason, and a quirk of the project that cost a review round or a broken check.
+- Not a lesson: a rule from the user (project notes), general advice for this kind of project (hints), what the code, a test or the docs already say, a detail that matters to one task only.
+- When: at the end of a branch or a feature, look at what was fixed after review, what a worker reported as a surprise and what the user decided. Keep a lesson only once it is confirmed: the branch is merged or the user decided. A finding from an early review may have been overturned later. Nothing new learned is the usual case: add nothing then.
+- How: `lf lessons add --task <ID> "<one or two sentences that name the path or the condition>"`. You write lessons yourself without asking; list the ones you added in your final report to the user. `lf cleanup-worker` and `lf feature cleanup` remind you when a branch took several review rounds.
+- Keep the list short and true: `lf lessons` shows it with numbers, `lf lessons rm <number>` removes one. Remove a lesson when a worker reports that it no longer holds, and when it has become a test: a lesson that a regression test can hold belongs in a test, so ask for that test in the next task that touches the place, then remove the lesson. `lf status` warns when the file is over `MAX_LESSONS_KB`.
+
 ## Native Herdr ownership (local installation)
 
 Workers are native children of the Boss (`hc run --parent <boss>`); reviewers are native children of their worker (`--parent <worker>`). Keep `--outlive-parent --keep`: the terminals survive a coordinator exit without losing the parent link. Do not use `--no-parent` for these two roles. Merger and dev server remain independent long-lived terminals.
@@ -160,7 +170,7 @@ Copies of one change in several worktrees drift apart: conflicts at merge, no si
 
 - Durable task commands: `lf task add/list/show/start/schedule/report/accept/recover/resume/adopt/scope/cancel/deliver/features`; see `lf playbook tasks`. Features: `lf feature add/list/check/merge/cleanup`. Reports never auto-merge; acceptance is not permission to push/deploy/archive or announce overall Boss completion.
 
-- Commands: `lf status`, `lf team-up`, `lf mkworker`, `lf babysit`, `lf send`, `lf review-ok` (Boss), `lf review` and `lf wait-review` (worker), `lf verdict`, `lf merge`, `lf watch`, `lf cleanup-worker`, `lf restart-dev`, `lf layout` (app layout: `show`, `find-tab`, `add-tab`, `add-space`, `rm-folder`, `swap`, `add-right`; keeps the last 20 backups in `layout-backups/`).
+- Commands: `lf status`, `lf lessons`, `lf team-up`, `lf mkworker`, `lf babysit`, `lf send`, `lf review-ok` (Boss), `lf review` and `lf wait-review` (worker), `lf verdict`, `lf merge`, `lf watch`, `lf cleanup-worker`, `lf restart-dev`, `lf layout` (app layout: `show`, `find-tab`, `add-tab`, `add-space`, `rm-folder`, `swap`, `add-right`; keeps the last 20 backups in `layout-backups/`).
 - Send messages to agents with `lf send`, not bare `hc send`: then babysit waits for the reply instead of returning the previous turn.
 - Roles (templates with `{{VAR}}`, built into the tool): `worker.md`, `reviewer.md`, `review-task.md`, `merger.md`, and for slices `slice-worker.md`, `slice-review.md`. `lf roles <name>` prints one. To change rules for every project, save an edited copy under the same name in `~/.config/lexa-flow/roles/`; for one project, edit its notes.md.
 - hc: `hc ls`, `hc get <t>`, `hc read <t> --lines N`, `hc send <t> "…"`, `hc keys <t> enter`, `hc interrupt <t>`. Details are in the `hc` skill. Terminal addresses change after restarts, so refer to terminals by name.

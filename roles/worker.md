@@ -42,4 +42,6 @@ Existing workers launched before durable tasks keep their old reporting contract
 
 {{HINTS}}
 
+{{LESSONS}}
+
 {{NOTES}}

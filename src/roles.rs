@@ -1,4 +1,5 @@
-//! Role templates: `{{VAR}}` placeholders, `{{NOTES}}` for the project notes, `{{HINTS}}` for the hints
+//! Role templates: `{{VAR}}` placeholders, `{{NOTES}}` for the project notes, `{{LESSONS}}` for what earlier
+//! tasks taught, `{{HINTS}}` for the hints
 //! of the project's kind (worker and reviewer only; see hints.rs).
 //! The built-in texts are compiled in; a file with the same name in `$LEXA_FLOW_ROLES` or
 //! `~/.config/lexa-flow/roles/` replaces one for every project.
@@ -111,9 +112,14 @@ pub fn render(ctx: &Ctx, name: &str, vars: &[(&str, &str)]) -> Res<String> {
         "reviewer.md" => crate::hints::for_role(ctx, "reviewer"),
         _ => String::new(),
     };
+    let lessons = match name {
+        "worker.md" => crate::lessons::for_role(ctx, "worker"),
+        "reviewer.md" => crate::lessons::for_role(ctx, "reviewer"),
+        _ => String::new(),
+    };
     let mut all: Vec<(&str, &str)> = vec![
         ("PROJ", &ctx.proj), ("REPO", &repo), ("BASE", &ctx.base), ("TARGET_WT", &repo),
-        ("DEV_PORT", &ctx.dev_port), ("CLI", &cli), ("NOTES", notes.trim_end()), ("HINTS", &hints),
+        ("DEV_PORT", &ctx.dev_port), ("CLI", &cli), ("NOTES", notes.trim_end()), ("HINTS", &hints), ("LESSONS", &lessons),
     ];
     all.extend_from_slice(vars); // later entries win
     let value = |k: &str| all.iter().rev().find(|(n, _)| *n == k).map(|(_, v)| *v);

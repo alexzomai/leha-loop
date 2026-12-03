@@ -600,6 +600,52 @@ class TaskTests(unittest.TestCase):
         long=subprocess.run([full,'help'],capture_output=True,text=True);self.assertEqual(long.returncode,0);self.assertEqual(long.stdout,short.stdout);self.assertIn('lf <command> --help',long.stdout)
         r=subprocess.run([full,'status'],cwd=self.repo,env=self.env,capture_output=True,text=True);self.assertEqual(r.returncode,0,r.stderr);self.assertIn('Project: fixture',r.stdout)
         self.assertEqual(subprocess.run([full,'nope'],capture_output=True,text=True).returncode,2)
+    def test_boss_keeps_lessons_and_removes_them(self):
+        file=self.home/'.config/lexa-flow/fixture.lessons.md'
+        out=self.call(cmd='lessons').stdout;self.assertIn('No lessons for fixture yet',out);self.assertIn('lf lessons add',out);self.assertFalse(file.exists())
+        self.assertIn('Lessons: none yet',self.call(cmd='status').stdout)
+        t=self.launch(self.add())
+        r=self.call('add','--task',t['id'],'Retries with backoff live in net/retry.py;\n  use it.',cmd='lessons');self.assertIn('lesson 1 kept in '+str(file),r.stdout)
+        self.assertRegex(file.read_text(),r'\n- Retries with backoff live in net/retry\.py; use it\. \(\d{4}-\d\d-\d\d, '+t['id']+r' feature\)\n$');self.assertTrue(file.read_text().startswith('# Lessons of fixture'))
+        self.call('add','--task','feature','Mocking','the','clock','globally','breaks','the','scheduler','tests.',cmd='lessons')   # a branch names the task too; unquoted words are one lesson
+        self.assertIn('already kept as lesson 1',self.call('add','retries with  backoff live in net/retry.py; USE it.',cmd='lessons').stdout);self.assertEqual(file.read_text().count('\n- '),2)
+        out=self.call('list',cmd='lessons').stdout;self.assertIn('Lessons of fixture ('+str(file)+'): 2',out);self.assertIn('1. Retries with backoff',out);self.assertIn('2. Mocking the clock globally breaks the scheduler tests. (',out)
+        self.assertIn('Lessons: 2 in '+str(file),self.call(cmd='status').stdout)
+        # every refusal: no text, too long, an unknown task, an unknown option, a number that is not a lesson, an unknown subcommand
+        for bad in [('add',),('add','   '),('add','x'*401),('add','--task','T9999','A lesson.'),('add','--task'),('add','--oops','A lesson.'),('rm',),('rm','0'),('rm','3'),('rm','one'),('forget','1')]:
+            r=self.call(*bad,cmd='lessons',ok=False);self.assertEqual(r.returncode,1,bad);self.assertTrue(r.stderr.startswith('lf: '),bad)
+        self.assertIn('at most 400 characters',self.call('add','x'*401,cmd='lessons',ok=False).stderr);self.assertIn('unknown task',self.call('add','--task','T9999','A lesson.',cmd='lessons',ok=False).stderr)
+        self.assertEqual(file.read_text().count('\n- '),2)   # a refused lesson is not written
+        # the file is the user's too: a line added by hand is a lesson, other lines are kept and ignored
+        file.write_text(file.read_text()+'\nA remark that is not a lesson.\n- Added by hand.\n')
+        self.assertIn('3. Added by hand.',self.call(cmd='lessons').stdout)
+        self.assertIn('removed lesson 2: Mocking the clock',self.call('rm','2',cmd='lessons').stdout)
+        text=file.read_text();self.assertNotIn('Mocking',text);self.assertIn('A remark that is not a lesson.',text);self.assertIn('- Added by hand.',text);self.assertIn('2. Added by hand.',self.call(cmd='lessons').stdout)
+    def test_lessons_reach_the_worker_and_its_reviewer(self):
+        plain=self.launch(self.add('plain','c.txt'));self.assertNotIn('Lessons from earlier work',self.calls('run')[-1][-1])   # no lessons, no section
+        self.call('add','Retries with backoff live in net/retry.py; use it.',cmd='lessons')
+        t=self.launch(self.add());prompt=self.calls('run')[-1][-1]
+        self.assertIn('## Lessons from earlier work on this project',prompt);self.assertIn('do not solve a solved problem again',prompt);self.assertIn('- Retries with backoff live in net/retry.py; use it. (',prompt)
+        self.assertNotIn('# Lessons of fixture',prompt)   # only the lessons, not the file's own title
+        self.change(t);self.report_as(t,'ready_for_review');self.term(t['terminal'],status='idle');self.call('feature',cmd='review-ok');self.call('feature',cmd='review')
+        review=self.calls('run')[-1][-1];self.assertIn('the worker had this list',review);self.assertIn('- Retries with backoff live in net/retry.py; use it. (',review)
+        self.assertNotIn('Lessons from earlier work',subprocess.run([BIN,'roles','merger.md'],cwd=self.repo,env=self.env,text=True,capture_output=True).stdout)
+    def test_oversized_lessons_are_reported_but_still_used(self):
+        conf=self.home/'.config/lexa-flow/fixture.env';base=conf.read_text();conf.write_text(base+'MAX_LESSONS_KB=1\n')
+        file=self.home/'.config/lexa-flow/fixture.lessons.md';file.write_text(''.join('- Lesson number %d about a part of the project that is long enough to count.\n'%i for i in range(20)))
+        for cmd in ['status','lessons']:
+            out=self.call(cmd=cmd).stdout;self.assertIn('over MAX_LESSONS_KB=1',out);self.assertIn('lf lessons rm <number>',out)
+        r=self.call('start',self.add());self.assertIn('over MAX_LESSONS_KB=1',r.stderr);self.assertIn('- Lesson number 19 about',self.calls('run')[-1][-1])   # reported, never refused
+        conf.write_text(base+'MAX_LESSONS_KB=0\n');self.assertNotIn('MAX_LESSONS_KB',self.call(cmd='status').stdout)
+        other=self.root/'kept-elsewhere.md';other.write_text('- Kept elsewhere.\n');conf.write_text(base+'LESSONS_FILE='+str(other)+'\n');self.assertIn('1. Kept elsewhere.',self.call(cmd='lessons').stdout)
+    def test_cleanup_reminds_of_lessons_after_several_review_rounds(self):
+        wt=self.feature();t=self.launch(self.slice('sber-client'));self.change(t);self.land(t,wt)
+        state=self.home/'.cache/lexa-flow/fixture/state.json';data=json.loads(state.read_text());data['sber-client']['rounds']='3';state.write_text(json.dumps(data))
+        out=self.call('sber-client','w-sber-client',cmd='cleanup-worker').stdout;self.assertIn('lessons: sber-client took 3 review rounds',out);self.assertIn('lf lessons add',out)
+        o=self.launch(self.slice('sber-orders','b.txt'));self.change(o,file='b.txt');self.land(o,wt)
+        self.assertNotIn('lessons:',self.call('sber-orders','w-sber-orders',cmd='cleanup-worker').stdout)   # one round: nothing to remind of
+        self.git('-c','commit.gpgsign=false','merge','--no-ff','-m','feature','sber')
+        out=self.call('cleanup','sber',cmd='feature').stdout;self.assertIn('lessons: the feature sber is done',out);self.assertIn('(0 kept so far)',out)
     def test_verdict_exit_codes_are_the_contract(self):
         t=self.launch(self.add());self.change(t)
         r=self.run_cmd('verdict','feature');self.assertEqual(r.returncode,5,r.stdout+r.stderr);self.assertIn('NONE',r.stdout)
@@ -771,7 +817,7 @@ class TaskTests(unittest.TestCase):
         self.assertIn('no such space',self.run_cmd('layout','rm-folder','/no/such/folder').stdout)
         self.assertNotEqual(self.run_cmd('layout','nonsense').returncode,0)
     def test_every_command_explains_itself(self):
-        for cmd in ['task','feature','merge','review','verdict','watch','babysit','mkworker','cleanup-worker','review-ok','wait-review','send','status','team-up','team-down','hints','restart-dev','layout','playbook','install-skill','roles']:
+        for cmd in ['task','feature','merge','review','verdict','watch','babysit','mkworker','cleanup-worker','review-ok','wait-review','send','status','team-up','team-down','hints','lessons','restart-dev','layout','playbook','install-skill','roles']:
             r=subprocess.run([BIN,cmd,'--help'],cwd=self.root,env=self.env,text=True,capture_output=True)
             self.assertEqual(r.returncode,0,cmd);self.assertIn('lf '+cmd,r.stdout)
         r=subprocess.run([BIN,'nonsense'],cwd=self.repo,env=self.env,text=True,capture_output=True);self.assertEqual(r.returncode,2);self.assertIn('unknown command',r.stderr)

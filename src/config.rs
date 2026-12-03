@@ -30,6 +30,10 @@ pub struct Ctx {
     pub hints_home: PathBuf,
     /// A hint file larger than this many KB is reported (0: never).
     pub max_hint_kb: i64,
+    /// What earlier tasks taught, one `- ` line each; workers and reviewers get them.
+    pub lessons_file: PathBuf,
+    /// A lessons file larger than this many KB is reported (0: never).
+    pub max_lessons_kb: i64,
     pub merge_tab: String,
     pub dev_tab: String,
     pub dev_name: String,
@@ -56,7 +60,7 @@ pub struct Ctx {
 const DUMP: &str = r#"
 # A config with a syntax error must stop the tool: sourcing it would apply only the lines before the error.
 if [ -n "$1" ]; then bash -n "$1" || exit 3; . "$1"; fi
-for v in REPO_PATH BASE PREFIX WT_ROOT REVIEWS MAX_REVIEW_ROUNDS MERGE_TAB DEV_TAB DEV_NAME DEV_PORT WORKER_PORTS REVIEWER_MODEL WT_SETUP MERGER_RESET NOTES_FILE MAX_PARALLEL_WORKERS MAX_SLICE_LINES SLICE_DEPTH MAX_HINT_KB WORKER_HARNESS MERGER_HARNESS REVIEWER_HARNESS FB_TASK_HOME; do
+for v in REPO_PATH BASE PREFIX WT_ROOT REVIEWS MAX_REVIEW_ROUNDS MERGE_TAB DEV_TAB DEV_NAME DEV_PORT WORKER_PORTS REVIEWER_MODEL WT_SETUP MERGER_RESET NOTES_FILE MAX_PARALLEL_WORKERS MAX_SLICE_LINES SLICE_DEPTH MAX_HINT_KB LESSONS_FILE MAX_LESSONS_KB WORKER_HARNESS MERGER_HARNESS REVIEWER_HARNESS FB_TASK_HOME; do
   eval "[ \"\${$v+x}\" ]" && eval "printf 'S\\0%s\\0%s\\0' \"$v\" \"\${$v}\""
 done
 for v in WORKER_CMD MERGER_CMD REVIEWER_CMD DEV_CMD COPY PROJECT_KIND; do
@@ -167,6 +171,8 @@ pub fn load() -> Res<Ctx> {
         kinds,
         hints_home: cfg.join("hints"),
         max_hint_kb: num("MAX_HINT_KB", 4)?,
+        lessons_file: PathBuf::from(get("LESSONS_FILE", &show(&cfg.join(format!("{proj}.lessons.md"))))),
+        max_lessons_kb: num("MAX_LESSONS_KB", 4)?,
         exe: std::env::current_exe().map(|p| show(&p)).unwrap_or_else(|_| "lf".into()),
         notes_file: PathBuf::from(get("NOTES_FILE", &show(&cfg.join(format!("{proj}.notes.md"))))),
         base: get("BASE", "main"),

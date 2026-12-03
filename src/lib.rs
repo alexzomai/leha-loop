@@ -5,6 +5,7 @@ mod config;
 mod help;
 mod hints;
 mod layout;
+mod lessons;
 mod roles;
 mod state;
 mod tasks;
@@ -37,6 +38,7 @@ Review and merge
 
 Instructions
   hints [list] | show [kind...] | copy|diff|reset <kind>   hints by kind of project (PROJECT_KIND), and this project's own copies
+  lessons [list] | add [--task <ID>] <text> | rm <number>   what earlier tasks taught; workers and reviewers get them
   playbook [boss|tasks|config]            the Boss's playbook, the task contract, the config template
   install-skill [project|claude|agents|DIR]  offer the boss role in this project (default) or wider
   roles [name]                            list the built-in role templates, or print one
@@ -116,6 +118,7 @@ pub fn run() {
     let result = config::load().and_then(|ctx| match cmd {
         "status" => cmds::status_cmd(&ctx, rest),
         "hints" => hints::main(&ctx, rest),
+        "lessons" => lessons::main(&ctx, rest),
         "team-up" => cmds::team_up(&ctx, rest),
         "team-down" => cmds::team_down(&ctx, rest),
         "restart-dev" => cmds::restart_dev(&ctx, rest),

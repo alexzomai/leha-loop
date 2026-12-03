@@ -50,6 +50,7 @@ Every handoff is checked by the tool, not by trust: a review only runs for the e
 
 - **Small slices, not one big branch.** A feature gets an integration branch (`lf feature add`) and is built as small slices (`lf task add --into`), each with its own worker, review and merge. Independent slices run in parallel; the feature reaches `BASE` once, when every slice is in. The project sets how deep features are cut (`SLICE_DEPTH`), and a branch that outgrows `MAX_SLICE_LINES` is flagged to the boss.
 - **Any kind of project, with hints for yours.** The loop is the same for a web app, a CLI or a data pipeline. `PROJECT_KIND` adds hints for that kind (what to check on a phone and on a desktop, how to cut the work, what a reviewer should look at). They are suggestions: the agents decide what applies. The boss can disagree with one, tell you, and edit a copy for that project (`lf hints`).
+- **Lessons from earlier tasks.** When a task taught something the next worker would have to find out again (where a solution already lives, an approach that failed), the boss keeps it with `lf lessons add`. Every worker and reviewer gets the list, so a solved problem is not solved twice.
 - **Parallel workers.** `lf mkworker` creates a worktree, copies gitignored files (`node_modules`, `.env.local`), runs setup, assigns a free port and opens the worker in its own Herdr space.
 - **Cross-model review.** Each review gets a new Codex reviewer in a pane beside the worker. The worker reads the verdict and fixes findings itself.
 - **Commit-pinned verdicts.** `lf verdict` returns `APPROVED`, `STALE` (the base changed the same files) or `NONE`, and `lf merge` refuses anything but `APPROVED` for the current HEAD.
@@ -140,6 +141,7 @@ Each project has one config at `~/.config/lexa-flow/<repo-folder>.env`. It is ba
 | `MAX_SLICE_LINES` | `400` | overrides the depth's size limit: changed lines per branch before the boss is warned to split it |
 | `PROJECT_KIND` | `(web backend)` | kinds of project whose hints the agents get: `web`, `backend`, `mobile`, `cli`, `library`, `data`, `desktop`, `infra`, `extension`, or your own. Empty: none |
 | `MAX_HINT_KB` | `4` | a hint file larger than this is reported |
+| `LESSONS_FILE` / `MAX_LESSONS_KB` | `~/.config/lexa-flow/<project>.lessons.md` / `4` | where the lessons from earlier tasks are kept, and the size above which the file is reported |
 | `MAX_PARALLEL_WORKERS` | `3` | unfinished task slots; ownership conflicts also serialize |
 | `FB_TASK_HOME` | `~/.local/share/lexa-flow/<project>` | durable registry, copied briefs, reports and delivery receipts |
 | `DEV_CMD` / `DEV_PORT` / `DEV_URL` | `(npm run dev -- -p 3000)` | main dev server |
@@ -175,6 +177,7 @@ One program, `lf`, written in Rust (`lexa-flow` is the same command under its fu
 | `lf restart-dev` | boss | restarts the dev server in place |
 | `lf cleanup-worker <branch> <name>` | boss | removes worker, reviewer, space, worktree and branch |
 | `lf hints [show\|copy\|diff\|reset]` | boss | hints by kind of project, and this project's own edited copies |
+| `lf lessons [add\|rm]` | boss | what earlier tasks taught; workers and reviewers get the list |
 | `lf playbook [boss\|tasks\|config]` | anyone | prints the boss's playbook, the task contract or the config template |
 | `lf install-skill [--remove] [target]` | you | installs or removes the pointer skill |
 | `lf layout` | the tool itself | reads and edits the Herdr app layout, with backups |

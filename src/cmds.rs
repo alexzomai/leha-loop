@@ -341,6 +341,7 @@ pub fn mkworker(ctx: &Ctx, b: &str, n: &str, brief: &Path, launch: Option<Launch
             prepare_wt(ctx, &wt, b)?;
         }
         crate::hints::warnings(ctx).iter().for_each(|w| eprintln!("note: {w}"));
+        crate::lessons::warnings(ctx).iter().for_each(|w| eprintln!("note: {w}"));
         let mut rules = render(ctx, "worker.md", &[("BASE", &base), ("BRANCH", b), ("WT", &wts), ("WORKER_PORT", &port)])?;
         if base != ctx.base {
             let limit = if ctx.max_slice_lines > 0 { format!("about {} changed lines", ctx.max_slice_lines) } else { "no fixed number, but small".to_string() };
@@ -864,6 +865,9 @@ pub fn feature(ctx: &Ctx, a: &[String]) -> Res<i32> {
             }
             state::set(&ctx.features_file, f, &[("phase", if abandon { "abandoned" } else { "merged" })])?;
             println!("cleaned up feature {f}");
+            if !abandon {
+                println!("{}", crate::lessons::reminder(ctx, &format!("the feature {f} is done")));
+            }
         }
         _ => bail!("usage: lf {usage}"),
     }
@@ -953,8 +957,13 @@ pub fn cleanup_worker(ctx: &Ctx, a: &[String]) -> Res<i32> {
     if branch_exists(&ctx.repo, b) {
         git(&ctx.repo, &["branch", "-D", b])?;
     }
+    // A branch that needed more than one review is where a lesson for the next worker usually is.
+    let rounds = sget(ctx, b, "rounds").parse::<i64>().unwrap_or(0);
     state::del(&ctx.state_file, b)?;
     println!("cleaned up {b} ({n})");
+    if rounds > 1 && !abandon {
+        println!("{}", crate::lessons::reminder(ctx, &format!("{b} took {rounds} review rounds")));
+    }
     Ok(0)
 }
 
@@ -1061,6 +1070,8 @@ pub fn status_cmd(ctx: &Ctx, _: &[String]) -> Res<i32> {
     println!("Agents: worker {} ({}), reviewer {} ({}), merger {} ({})", ctx.worker_harness, ctx.worker_cmd.join(" "), ctx.reviewer_harness, ctx.reviewer_cmd.join(" "), ctx.merger_harness, ctx.merger_cmd.join(" "));
     println!("Kind: {}", crate::hints::summary(ctx));
     crate::hints::warnings(ctx).iter().for_each(|w| println!("warning: {w}"));
+    println!("Lessons: {}", crate::lessons::summary(ctx));
+    crate::lessons::warnings(ctx).iter().for_each(|w| println!("warning: {w}"));
     println!("Slicing: {} (SLICE_DEPTH, MAX_SLICE_LINES in the config)", ctx.slicing());
     println!("\n== Project terminals");
     let ls: serde_json::Value = run(&["hc", "ls"]).ok().and_then(|o| serde_json::from_str(&o.out).ok()).unwrap_or_default();
