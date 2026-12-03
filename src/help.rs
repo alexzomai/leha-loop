@@ -28,11 +28,14 @@ Problems: an agent gone, blocked or in error; a verdict the worker has not picke
         "babysit" => "lf babysit <terminal> [lines]
 Boss. Waits until the agent's turn ends, then prints the tail of its screen (40 lines by default).
 Resumes the agent after a dropped API connection and waits out usage limits.
+One babysit per agent: when a newer `lf babysit`, `lf review-ok` or `lf send` takes the agent over,
+an older babysit ends with one line (`replaced — …`) and exit code 4 instead of the tail of an old turn.
 Exit codes: 0 the turn ended; 2 the agent is BLOCKED on a permission or question (read the screen,
-approve only what is clearly inside the task, otherwise ask the user); 1 gave up (gone, too many retries).",
+approve only what is clearly inside the task, otherwise ask the user); 1 gave up (gone, too many
+retries); 4 replaced by a newer command: nothing to read or do, the newer one reports.",
         "send" => "lf send [--babysit] <terminal> <text>
 Boss. Sends a message to an agent and records it so `babysit` waits for the reply turn.
---babysit then waits for that turn itself (babysit's exit codes 0/1/2); run it in the background.
+--babysit then waits for that turn itself (babysit's exit codes 0/1/2/4); run it in the background.
 Refuses when the terminal is not live or is working right now.",
         "feature" => "lf feature add <feature>
 lf feature list
@@ -60,6 +63,7 @@ lf task scope <ID> --owns PATH... | brief <ID> --file FILE | cancel <ID> | deliv
 Durable task registry. Output is JSON. <ID> is T0001…, or a branch name (its newest task).
   add       Boss. Records a task; nothing starts. --owns are literal repo-relative paths (`.` = whole repo).
             --into makes it a slice of an open feature: forked from and merged into that branch.
+  list, show  `worktree` is null for a finished task whose worktree is gone (after cleanup).
   start     Boss. Prints a JSON list, one entry per task this call dispatched or left queued (with the
             reason); the other subcommands print one object, `list` a list of short entries without
             history, `show` the whole task.
@@ -89,7 +93,7 @@ A review that ended without a verdict (the reviewer crashed or could not start) 
 retry keeps the round number.
 The note goes to the worker and into the prompt of this and every later reviewer of the branch: use it
 to pin how the task is to be read (\"an empty description is allowed\").
---babysit then waits for the worker's review turn like `lf babysit <worker>` (exit codes 0/1/2):
+--babysit then waits for the worker's review turn like `lf babysit <worker>` (exit codes 0/1/2/4):
 run it in the background instead of a separate babysit.
 Exit code 3: this would exceed MAX_REVIEW_ROUNDS. Tell the user what keeps failing; --force only after they agree.",
         "review" => "lf review [branch]

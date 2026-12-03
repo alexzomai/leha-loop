@@ -548,7 +548,9 @@ impl<'a> Reg<'a> {
                     task["size"] = size.clone();
                     note = format!("\nSize: {} changed lines in {} files against {}", size["lines"], size["files"], text(task, "base"));
                     if size["over"] == true {
-                        note += &format!(" — OVER MAX_SLICE_LINES={}: split what is left into another slice instead of growing this branch", size["limit"]);
+                        // A warning for the Boss to weigh, so it says how far over: 7% of finished work is not 70%.
+                        let (lines, limit) = (size["lines"].as_i64().unwrap_or(0), size["limit"].as_i64().unwrap_or(0).max(1));
+                        note += &format!(" — OVER MAX_SLICE_LINES={limit} by {}%. A warning, not a gate: a small overshoot of finished work is fine; if more is still to be written, it goes into another slice instead of growing this branch", (lines - limit) * 100 / limit);
                     }
                 }
                 if state == "approved" {
@@ -917,6 +919,15 @@ impl<'a> Reg<'a> {
     }
 }
 
+/// A task as `list` and `show` print it: a finished task's worktree is gone after cleanup, and a path
+/// to a folder that does not exist only misleads. The registry keeps what it recorded.
+fn shown(mut t: Value) -> Value {
+    if FINAL.contains(&st(&t)) && t["worktree"].as_str().is_some_and(|w| !Path::new(w).is_dir()) {
+        t["worktree"] = Value::Null;
+    }
+    t
+}
+
 fn pick(t: &Value, keys: &[&str]) -> Value {
     let mut m = Map::new();
     for k in keys {
@@ -991,11 +1002,11 @@ pub fn main(ctx: &Ctx, argv: &[String]) -> Res<i32> {
             r.save(&data)?;
             data["tasks"][id.as_str()].clone()
         }
-        "list" => json!(tasks(&r.read()?).map(|t| pick(t, &["id", "branch", "base", "state", "owner", "terminal", "depends_on", "owns", "worktree", "report", "size"])).collect::<Vec<_>>()),
+        "list" => json!(tasks(&r.read()?).map(|t| shown(pick(t, &["id", "branch", "base", "state", "owner", "terminal", "depends_on", "owns", "worktree", "report", "size"]))).collect::<Vec<_>>()),
         "features" => r.feature_list()?,
         "show" => {
             let data = r.read()?;
-            data["tasks"][r.find(&data, a.pos(0, "ID")?)?.as_str()].clone()
+            shown(data["tasks"][r.find(&data, a.pos(0, "ID")?)?.as_str()].clone())
         }
         "start" => r.schedule(Some(a.pos(0, "ID")?))?,
         "schedule" => r.schedule(None)?,

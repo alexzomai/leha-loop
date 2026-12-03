@@ -434,6 +434,7 @@ pub fn send(ctx: &Ctx, a: &[String]) -> Res<i32> {
         bail!("usage: lf send [--babysit] <terminal> <text>");
     }
     send_checked(ctx, &a[0], &a[1])?;
+    take_over(ctx, &a[0]); // a babysit of the turn before this message has nothing left to report
     println!("sent to {}", a[0]);
     if wait {
         return babysit(ctx, &a[..1]); // the reply turn, with babysit's own exit code
@@ -479,6 +480,8 @@ pub fn review_ok(ctx: &Ctx, a: &[String]) -> Res<i32> {
     if !note.is_empty() {
         msg += &format!("\nBoss: {note}");
     }
+    // A babysit started for the turn in which the worker reported would now only repeat that report.
+    take_over(ctx, &w);
     // A worker is often still finishing the turn in which it reported; wait for that turn instead of refusing.
     if status(&w) == "working" {
         quiet(&["hc", "wait", &w, "--timeout", "120"]);
@@ -947,6 +950,7 @@ pub fn cleanup_worker(ctx: &Ctx, a: &[String]) -> Res<i32> {
         quiet(&["hc", "kill", x]);
         quiet(&["hc", "rm", x]);
         let _ = std::fs::remove_file(ctx.sent_file(x));
+        let _ = std::fs::remove_file(watcher_file(ctx, x));
     }
     let _ = layout::rm_folder(ctx, &wts);
     if wt.is_dir() {
@@ -1109,17 +1113,47 @@ pub fn status_cmd(ctx: &Ctx, _: &[String]) -> Res<i32> {
 
 // ---- babysit ----
 
+/// Who watches an agent now: the token of the latest command that took it over.
+/// Kept under the terminal's name: one command may call the agent by its name and another by its address.
+fn watcher_file(ctx: &Ctx, t: &str) -> PathBuf {
+    let name = hc_get(t).map(|v| text(&v, "name")).filter(|n| !n.is_empty()).unwrap_or_else(|| t.to_string());
+    ctx.state.join(format!("babysit-{name}"))
+}
+/// Called by `babysit` when it starts, and by `review-ok` and `send` when they give the agent a new
+/// turn: a babysit started earlier then ends with one line instead of the tail of an old turn.
+fn take_over(ctx: &Ctx, t: &str) -> String {
+    let token = format!("{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0));
+    let _ = std::fs::create_dir_all(&ctx.state);
+    let _ = std::fs::write(watcher_file(ctx, t), &token);
+    token
+}
+/// The file of the agent a babysit watches, found once: the terminal may be gone when it is read again.
+fn watched(ctx: &Ctx, t: &str) -> (PathBuf, String) {
+    let token = take_over(ctx, t);
+    (watcher_file(ctx, t), token)
+}
+
 /// Watches an agent in hc until its turn ends, then prints the screen tail.
 /// - If a lexa-flow command just sent the agent something, waits for that newer turn
 ///   (no instant exit with the previous turn's screen).
 /// - Asks the agent to continue when the API connection dropped (status "error", or an API
 ///   error on the very last lines of the screen); waits out usage limits.
 /// - Exit codes: 0 the turn ended, 2 the agent is blocked (a permission or a question
-///   on screen: read it, decide or ask the user), 1 it gave up (gone, too many retries).
+///   on screen: read it, decide or ask the user), 1 it gave up (gone, too many retries),
+///   4 a newer command took the agent over (nothing to read or do).
 pub fn babysit(ctx: &Ctx, a: &[String]) -> Res<i32> {
     let t = arg(a, 0, "babysit <terminal> [lines]")?;
     let lines: usize = a.get(1).and_then(|x| x.parse().ok()).unwrap_or(40);
     let (mut retries, mut limits) = (0, 0);
+    // One watcher per agent: a babysit ends quietly once a newer command has taken the agent over.
+    let (watcher, mine) = watched(ctx, t);
+    let replaced = || -> Option<i32> {
+        if std::fs::read_to_string(&watcher).is_ok_and(|now| now != mine) {
+            println!("== {t}: replaced — a newer lf command (review-ok, send or babysit) took over this agent; nothing to read or do here");
+            return Some(4);
+        }
+        None
+    };
     let since: i64 = std::fs::read_to_string(ctx.sent_file(t)).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(-1);
     let out = |code: i32, header: &str, retries: i32| -> Res<i32> {
         println!("== {t}: {header} (turn {}, {retries} resumes)", turn(t));
@@ -1142,12 +1176,18 @@ pub fn babysit(ctx: &Ctx, a: &[String]) -> Res<i32> {
             if !live(t) {
                 return out(1, "not live", retries);
             }
+            if let Some(code) = replaced() {
+                return Ok(code);
+            }
             sleep(2);
         }
     }
     let api = Regex::new(r"API Error|stream disconnected|ECONNREFUSED.*(api|anthropic|openai)").unwrap();
     loop {
         quiet(&["hc", "wait", t, "--timeout", "3600"]);
+        if let Some(code) = replaced() {
+            return Ok(code);
+        }
         if !live(t) {
             return out(1, "not live", retries);
         }
@@ -1167,6 +1207,9 @@ pub fn babysit(ctx: &Ctx, a: &[String]) -> Res<i32> {
             while turn(t) == tn && status(t) != "working" {
                 if !live(t) {
                     return out(1, "not live", retries);
+                }
+                if let Some(code) = replaced() {
+                    return Ok(code);
                 }
                 waited += 1;
                 if waited > 720 {

@@ -337,12 +337,14 @@ class TaskTests(unittest.TestCase):
         wt=self.feature();t=self.launch(self.slice('sber-client'));self.change(t)
         self.call('cleanup','sber',cmd='feature',ok=False);self.call('sber-client','w-sber-client',cmd='cleanup-worker',ok=False)
         self.land(t,wt);self.call('cleanup','sber',cmd='feature',ok=False)
+        self.assertEqual(self.task(t['id'])['worktree'],t['worktree'])   # merged, the worktree still there: the path is shown
         self.call('sber-client','w-sber-client',cmd='cleanup-worker');self.assertFalse(Path(t['worktree']).exists())
         self.call('cleanup','sber',cmd='feature',ok=False);self.assertTrue(wt.exists())
         self.git('-c','commit.gpgsign=false','merge','--no-ff','-m','feature','sber')
         self.assertEqual(self.cli('list',cmd='feature')[0]['worktree'],str(wt))
         self.call('cleanup','sber',cmd='feature');self.assertFalse(wt.exists());self.assertEqual((self.repo/'a.txt').read_text(),'feature\n')
         f=self.cli('list',cmd='feature')[0];self.assertEqual(f['phase'],'merged');self.assertIsNone(f['worktree'])  # no path to a folder that is gone
+        self.assertIsNone(self.task(t['id'])['worktree']);self.assertIsNone(next(x for x in self.cli('list') if x['id']==t['id'])['worktree'])  # the same for a finished task
         self.call('add','--branch','late','--name','w-late','--brief',self.brief,'--owns','a.txt','--into','sber',ok=False)
     def test_slice_targets_are_validated(self):
         self.call('add','--branch','x','--name','w-x','--brief',self.brief,'--owns','a.txt','--into','missing',ok=False)
@@ -355,7 +357,7 @@ class TaskTests(unittest.TestCase):
         self.change(t,body='1\n2\n');r=self.report_as(t,'ready_for_review');self.assertFalse(r['size']['over']);self.assertNotIn('OVER',self.calls('send')[-1][-1])
         self.change(t,body='1\n2\n3\n4\n');r=self.report_as(t,'ready_for_review')
         self.assertTrue(r['size']['over']);self.assertEqual(r['size']['lines'],5);self.assertEqual(self.task(t['id'])['state'],'ready_for_review')
-        self.assertIn('OVER MAX_SLICE_LINES=3',self.calls('send')[-1][-1])
+        self.assertIn('OVER MAX_SLICE_LINES=3',self.calls('send')[-1][-1]);self.assertRegex(self.calls('send')[-1][-1],r'OVER MAX_SLICE_LINES=3 by \d+%\. A warning, not a gate')
     def test_slice_reviewer_is_told_to_judge_the_slice_against_its_brief(self):
         self.feature();t=self.launch(self.slice('sber-client'));self.change(t);self.report_as(t,'ready_for_review')
         db=self.db();db[t['terminal']]['status']['state']='idle';self.db(db)
@@ -646,6 +648,19 @@ class TaskTests(unittest.TestCase):
         self.assertNotIn('lessons:',self.call('sber-orders','w-sber-orders',cmd='cleanup-worker').stdout)   # one round: nothing to remind of
         self.git('-c','commit.gpgsign=false','merge','--no-ff','-m','feature','sber')
         out=self.call('cleanup','sber',cmd='feature').stdout;self.assertIn('lessons: the feature sber is done',out);self.assertIn('(0 kept so far)',out)
+    def test_a_newer_command_replaces_an_older_babysit(self):
+        t=self.launch(self.add());self.change(t);self.report_as(t,'ready_for_review');w=t['terminal'];fast={**self.env,'LEXA_FLOW_TEST_FAST':'1'}
+        def waiting():   # a babysit that keeps waiting: the agent's own background command still runs
+            self.term(w,status='idle',screen='waiting\n  1 shell still running\n');p=subprocess.Popen([BIN,'babysit',w],cwd=self.repo,env=fast,text=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+            time.sleep(1);self.assertIsNone(p.poll());return p
+        def replaced(p):
+            out,_=p.communicate(timeout=30);self.assertEqual(p.returncode,4);self.assertIn('replaced',out);self.assertNotIn('shell still running',out);self.assertEqual(len(out.strip().splitlines()),1,out)
+        old=waiting();self.call(w,'please look at the report',cmd='send');replaced(old)             # send
+        old=waiting();self.call('feature',cmd='review-ok');replaced(old)                            # review-ok
+        old=waiting();new=subprocess.Popen([BIN,'babysit',w],cwd=self.repo,env=fast,text=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE);replaced(old)   # a second babysit
+        self.assertIsNone(new.poll());self.term(w,turn=9,screen='REVIEW APPROVED feature@abc\n');out,_=new.communicate(timeout=30)
+        self.assertEqual(new.returncode,0);self.assertIn('REVIEW APPROVED feature@abc',out);self.assertNotIn('replaced',out)   # the newest one reports as usual
+        r=subprocess.run([BIN,'babysit','--help'],cwd=self.root,env=self.env,text=True,capture_output=True);self.assertIn('One babysit per agent',r.stdout)
     def test_verdict_exit_codes_are_the_contract(self):
         t=self.launch(self.add());self.change(t)
         r=self.run_cmd('verdict','feature');self.assertEqual(r.returncode,5,r.stdout+r.stderr);self.assertIn('NONE',r.stdout)
