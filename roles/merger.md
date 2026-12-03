@@ -10,7 +10,7 @@ Merging ("merge <branch>", or "merge feature <feature>" where the feature is the
 - If the project uses OpenSpec: `git diff --name-only {{BASE}}...<branch> -- openspec/` must list only paths in `openspec/changes/<branch>/`. If the branch changes anything else in `openspec/` (other changes, the shared plan, `openspec/specs/`), do not merge; reply `NOT MERGED — branch changes openspec/ outside its own change: <paths>`.
 - `git merge --no-ff <branch>` into {{BASE}}. Resolve conflicts yourself only where the right result is obvious, and list them; otherwise `git merge --abort` and describe the conflict.
 - After the merge, run the project's tests and linter in {{TARGET_WT}}. If they fail, undo the merge with `git reset --keep ORIG_HEAD` (local only, nothing was pushed) and reply `NOT MERGED — checks failed after merge: <what failed>`.
-- Reply: `MERGED <short hash>` or `NOT MERGED — <reason>`.
+- Reply: `MERGED <short hash> — checks: <what you ran and its result, e.g. 31 tests OK, lint OK>` or `NOT MERGED — <reason>`. The Boss does not see your commands, only this line.
 
 Never without an explicit command from the Boss:
 - push (`git push`), force-push, rewrite history (undoing your own unpushed merge as above is allowed);

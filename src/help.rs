@@ -18,7 +18,7 @@ Workers are not touched (cleanup-worker); the watchdog is stopped with `leha-loo
 Boss. Restarts the DEV_CMD dev server in the same place in the layout (after a merge into BASE).",
         "watch" => "leha-loop watch [minutes]
 leha-loop watch --once
-leha-loop watch --stop      stops this project's running watchdog
+leha-loop watch --stop      stops this project's running watchdog (it ends with exit 0)
 Boss. Watchdog. Run it in the background; it checks the project every N minutes (10) and exits 0 with a
 report only when it finds a problem it has not reported yet. Handle it, then start watch again.
 --once prints every current problem now (\"all fine\" if none).
@@ -35,7 +35,7 @@ Refuses when the terminal is not live or is working right now.",
         "feature" => "leha-loop feature add <feature>
 leha-loop feature list
 leha-loop feature check <feature>
-leha-loop feature merge <feature>
+leha-loop feature merge [--wait] <feature>
 leha-loop feature cleanup [--abandon] <feature>
 Boss. A feature too big for one review is built as small slices on an integration branch.
   add      branch <feature> from BASE in its own worktree (COPY and WT_SETUP applied). No agent works there:
@@ -44,6 +44,8 @@ Boss. A feature too big for one review is built as small slices on an integratio
   check    prints `READY — …` (exit 0) or `NOT READY — <reason>` (exit 1). Ready means: at least one merged
            slice, none unfinished, clean integration worktree.
   merge    sends a READY feature to the merger: <feature> -> BASE. No second review of the whole diff.
+           --wait (run it in the background) waits for the merger to finish, checks included, and prints
+           `MERGED: …` (exit 0) or `NOT MERGED — <reason>` (exit 1).
   cleanup  removes the integration worktree and branch. Needs the feature merged into BASE and its slices
            cleaned up; --abandon drops an unmerged feature and is only for when the user agreed.",
         "task" => "leha-loop task add --branch B --name TERMINAL --brief FILE --owns PATH... [--into FEATURE] [--depends-on ID...] [--owner T]
@@ -55,7 +57,8 @@ leha-loop task scope <ID> --owns PATH... | brief <ID> --file FILE | cancel <ID> 
 Durable task registry. Output is JSON. <ID> is T0001…, or a branch name (its newest task).
   add       Boss. Records a task; nothing starts. --owns are literal repo-relative paths (`.` = whole repo).
             --into makes it a slice of an open feature: forked from and merged into that branch.
-  start     Boss. Queues the task and dispatches what can run: dependencies accepted, a free slot
+  start     Boss. Prints a JSON list of every task this call changed (the others print one object).
+            Queues the task and dispatches what can run: dependencies accepted, a free slot
             (MAX_PARALLEL_WORKERS), no ownership overlap with an active task. `schedule` dispatches the queue.
   report    Worker, from its own terminal. States: progress, ready_for_review, question, blocked, failed,
             approved, changes_requested. ready/approved need a clean checkout and changes only inside --owns;
@@ -106,8 +109,9 @@ the current HEAD); 1 no such branch.",
 Boss. Hands an approved branch to the merger with a fresh merger context. Refuses unless `verdict` is
 APPROVED for the current HEAD and the merger is live and idle. A slice is merged into its feature branch
 in that feature's integration worktree.
---wait (run it in the background) waits for the result and prints one line: `MERGED: …` (exit 0, the
-branch is in its base according to git) or `NOT MERGED — <reason>` (exit 1). Without it, watch the
+--wait (run it in the background) waits until the merger has finished, its checks after the merge
+included, and then lets git decide: `MERGED: …` (exit 0, with the merger's own line and its checks) or
+`NOT MERGED — <reason>` (exit 1). Without it, watch the
 merger with `leha-loop babysit <merger>`. After MERGED: `task accept`, then `cleanup-worker`.
 `leha-loop feature merge --wait <feature>` works the same way.",
         "cleanup-worker" => "leha-loop cleanup-worker [--abandon] <branch> <terminal-name>

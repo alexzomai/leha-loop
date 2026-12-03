@@ -471,6 +471,7 @@ pub fn review_ok(ctx: &Ctx, a: &[String]) -> Res<i32> {
     }
     send_checked(ctx, &w, &msg)?;
     println!("{b}@{head}: review allowed (round {rounds}), told {w}");
+    println!("next: start `leha-loop babysit {w}` now; one started before this command has already returned");
     Ok(0)
 }
 
@@ -644,29 +645,39 @@ fn merger_ready(ctx: &Ctx) -> Res<String> {
 /// Hand an approved branch to the merger, with a fresh merger context.
 /// Refuses unless the verdict is APPROVED for the current HEAD. The merger replies MERGED <hash> or NOT MERGED — <reason>.
 /// A slice (task add --into <feature>) is merged into its feature branch, in that feature's integration worktree.
-/// Waits for a merge the merger was just asked to do. Git decides: MERGED once `tip` is in `base`,
-/// NOT MERGED once the merger has stopped without that.
+/// Waits for a merge the merger was just asked to do, until the merger's turn is over: it runs the
+/// project's checks after merging and undoes the merge if they fail, so ancestry alone is not the answer.
+/// Then git decides: MERGED if `tip` is in `base`, NOT MERGED otherwise.
 fn wait_merged(ctx: &Ctx, m: &str, what: &str, tip: &str, base: &str) -> i32 {
-    let mut idle = 0;
-    for i in 0..1440 {
-        if git_ok(&ctx.repo, &["merge-base", "--is-ancestor", tip, base]) {
-            println!("MERGED: {what} is in {base} ({})", short(ctx, base));
-            return 0;
-        }
+    let since: i64 = std::fs::read_to_string(ctx.sent_file(m)).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(-1);
+    let (mut idle, mut over) = (0, false);
+    for _ in 0..1440 {
         if !live(m) {
             println!("NOT MERGED — {m} is not live (leha-loop team-up)");
             return 1;
         }
-        idle = if i > 1 && status(m) != "working" { idle + 1 } else { 0 };
-        if idle >= 3 {
-            let screen = hc_read(m, 0);
-            let said = screen.lines().rev().find(|l| l.contains("NOT MERGED")).map(|l| l.trim().to_string());
-            println!("{}", said.unwrap_or_else(|| format!("NOT MERGED — {m} stopped without merging {what}; read its screen: hc read {m}")));
-            return 1;
+        // Over: a turn newer than our message has ended, or the merger has sat idle for a minute.
+        idle = if status(m) == "working" { 0 } else { idle + 1 };
+        if (idle >= 2 && turn(m) > since) || idle >= 12 {
+            over = true;
+            break;
         }
         sleep(5);
     }
-    println!("NOT MERGED — still waiting after 2 hours; look at {m}");
+    let said = |mark: &str| hc_read(m, 0).lines().rev().find(|l| l.contains(mark)).map(|l| l.trim_start_matches(|c: char| !c.is_ascii_uppercase()).trim().to_string());
+    if over && git_ok(&ctx.repo, &["merge-base", "--is-ancestor", tip, base]) {
+        println!("MERGED: {what} is in {base} ({})", short(ctx, base));
+        if let Some(line) = said("MERGED ") {
+            println!("merger: {line}");
+        }
+        let _ = std::fs::remove_file(ctx.sent_file(m));
+        return 0;
+    }
+    if !over {
+        println!("NOT MERGED — {m} is still working after 2 hours; look at it: hc read {m}");
+        return 1;
+    }
+    println!("{}", said("NOT MERGED").unwrap_or_else(|| format!("NOT MERGED — {m} stopped and {what} is not in {base}; read its screen: hc read {m}")));
     1
 }
 
@@ -1252,17 +1263,29 @@ pub fn watch(ctx: &Ctx, a: &[String]) -> Res<i32> {
     if a.first().is_some_and(|x| x == "--stop") {
         let pid = std::fs::read_to_string(&pid_file).unwrap_or_default().trim().to_string();
         // Only a process that is really this watchdog is stopped: the pid may have been reused.
-        let is_watch = !pid.is_empty() && exec(&["ps", "-p", &pid, "-o", "args="], None, None).map(|o| o.out.contains("leha-loop") && o.out.contains("watch")).unwrap_or(false);
-        if is_watch {
-            quiet(&["kill", &pid]);
+        let running = || !pid.is_empty() && exec(&["ps", "-p", &pid, "-o", "args="], None, None).map(|o| o.out.contains("leha-loop") && o.out.contains("watch")).unwrap_or(false);
+        if running() {
+            // Ask first, so the watchdog ends with exit 0 and not as a killed (failed) background command.
+            let _ = std::fs::write(ctx.state.join("watch.stop"), "");
+            for _ in 0..10 {
+                if !running() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(500));
+            }
+            if running() {
+                quiet(&["kill", &pid]);
+            }
             println!("watchdog stopped (pid {pid})");
         } else {
             println!("no watchdog is running for {}", ctx.proj);
         }
         let _ = std::fs::remove_file(&pid_file);
+        let _ = std::fs::remove_file(ctx.state.join("watch.stop"));
         return Ok(0);
     }
     if !once {
+        let _ = std::fs::remove_file(ctx.state.join("watch.stop"));
         std::fs::create_dir_all(&ctx.state)?;
         std::fs::write(&pid_file, format!("{}\n", std::process::id()))?;
     }
@@ -1289,6 +1312,12 @@ pub fn watch(ctx: &Ctx, a: &[String]) -> Res<i32> {
             println!("Handle them, then start `leha-loop watch` again in the background.");
             return Ok(0);
         }
-        sleep(mins * 60);
+        for _ in 0..mins * 20 {
+            if ctx.state.join("watch.stop").exists() {
+                println!("watchdog stopped on request (leha-loop watch --stop)");
+                return Ok(0);
+            }
+            sleep(3);
+        }
     }
 }

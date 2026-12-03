@@ -419,7 +419,7 @@ class TaskTests(unittest.TestCase):
         t=self.ready();self.call('feature',cmd='review');call=self.calls('run')[-1]
         self.assertEqual(call[call.index('other-reviewer'):-1],['other-reviewer','--flag']);self.assertNotIn('--add-dir',call);self.assertIn('Review the branch feature',call[-1])
         # the reviewer died without a report: the retry is still round 1, within the limit of 1
-        self.assertIn('round 1',self.call('feature',cmd='review-ok').stdout);self.call('feature',cmd='review')
+        out=self.call('feature',cmd='review-ok').stdout;self.assertIn('round 1',out);self.assertIn('leha-loop babysit w-feature',out);self.call('feature',cmd='review')
         head=self.git('rev-parse','HEAD',where=t['worktree']);(self.home/'.cache/leha-loop/fixture/reviews/review-feature.md').write_text('feature@'+head+': CHANGES REQUESTED — x\n')
         r=self.call('feature',cmd='review-ok',ok=False);self.assertEqual(r.returncode,3);self.assertIn('round 2',r.stderr)
     def test_brief_of_an_unstarted_task_can_be_replaced(self):
@@ -467,7 +467,7 @@ class TaskTests(unittest.TestCase):
         for _ in range(50):
             if (self.home/'.cache/leha-loop/fixture/watch.pid').exists():break
             time.sleep(0.1)
-        self.assertIn('watchdog stopped',self.call('--stop',cmd='watch').stdout);self.assertIsNotNone(w.wait(timeout=5))
+        self.assertIn('watchdog stopped',self.call('--stop',cmd='watch').stdout);self.assertEqual(w.wait(timeout=5),0,'a stopped watchdog is not a failed command')
         time.sleep(1)  # a fake hc the watchdog had just started may still be writing its call log
     # ---- helpers for the agent-watching commands ----
     def term(self,name,**kw):
@@ -500,6 +500,27 @@ class TaskTests(unittest.TestCase):
         # no dialog, the agent is already working: nothing is pressed
         self.env['HC_NEW_STATUS']='working';self.env['HC_NEW_SCREEN']=''
         self.launch(self.add('three','c.txt'));self.assertEqual(len(self.calls('keys')),7)
+    def test_merge_wait_reports_only_after_the_merger_has_finished_its_checks(self):
+        self.call(cmd='team-up');t=self.launch(self.add());self.change(t);self.approve(t);self.term('fixture-merger',status='idle',turn=1)
+        fast={**self.env,'LEHA_LOOP_TEST_FAST':'1'}
+        p=subprocess.Popen([BIN,'merge','--wait','feature'],cwd=self.repo,env=fast,text=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+        for _ in range(100):
+            if any('Command: merge feature' in c[2] for c in self.calls('send')):break
+            time.sleep(0.05)
+        # the merger has merged and is now running the checks: this is not MERGED yet
+        self.term('fixture-merger',status='working',turn=2);self.git('-c','commit.gpgsign=false','merge','--no-ff','-m','merge','feature')
+        time.sleep(1.5);self.assertIsNone(p.poll(),'merge --wait must wait for the checks after the merge')
+        # the checks failed and the merger undid its merge
+        self.git('reset','-q','--keep','ORIG_HEAD');self.term('fixture-merger',status='idle',screen='● NOT MERGED — checks failed after merge: 2 tests\n')
+        out,_=p.communicate(timeout=30);self.assertEqual(p.returncode,1);self.assertIn('NOT MERGED — checks failed after merge: 2 tests',out)
+        # the second attempt passes: the merger's own line with its checks is shown
+        self.term('fixture-merger',status='idle',turn=2);self.call('approve' if False else 'feature',cmd='verdict')
+        p=subprocess.Popen([BIN,'merge','--wait','feature'],cwd=self.repo,env=fast,text=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+        for _ in range(100):
+            if sum('Command: merge feature' in c[2] for c in self.calls('send'))==2:break
+            time.sleep(0.05)
+        self.git('-c','commit.gpgsign=false','merge','--no-ff','-m','merge','feature');self.term('fixture-merger',status='idle',turn=3,screen='● MERGED abc1234 — checks: 31 tests OK\n')
+        out,_=p.communicate(timeout=30);self.assertEqual(p.returncode,0,out);self.assertIn('MERGED: feature is in main',out);self.assertIn('merger: MERGED abc1234 — checks: 31 tests OK',out)
     def test_verdict_exit_codes_are_the_contract(self):
         t=self.launch(self.add());self.change(t)
         r=self.run_cmd('verdict','feature');self.assertEqual(r.returncode,5,r.stdout+r.stderr);self.assertIn('NONE',r.stdout)
