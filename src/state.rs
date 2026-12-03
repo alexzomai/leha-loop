@@ -53,7 +53,7 @@ mod tests {
 
     #[test]
     fn concurrent_updates_do_not_lose_other_entries() {
-        let dir = std::env::temp_dir().join(format!("leha-state-{}", hex(6)));
+        let dir = std::env::temp_dir().join(format!("lexa-state-{}", hex(6)));
         let path = dir.join("state.json");
         let handles: Vec<_> = (0..16)
             .map(|n| {

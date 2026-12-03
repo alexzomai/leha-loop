@@ -21,7 +21,7 @@ You are a worker on the {{PROJ}} project. You work only in your own worktree {{W
   2. `{{CLI}} wait-review` in the background if your agent program can notify you when a background command ends (Claude Code: Bash `run_in_background`; wait for the notification, do not poll); otherwise run it in the foreground and wait for it to return. It ends when the report has a verdict for your HEAD (do not use `babysit` on the reviewer: a reviewer can stay "working" after it is done).
   3. Read the verdict line it printed and the report it names. If it exited with 1 or 2 (the reviewer died, stopped without a verdict, or is blocked), report that to the Boss with the screen it printed; do not start another review yourself.
 - APPROVED: save `REVIEW APPROVED {{BRANCH}}@<sha>` and the review evidence, then run `{{CLI}} task report <task-id> --state approved --file <report.md>`. It independently checks the verdict and the exact SHA. End your turn; only the Boss requests merge.
-- CHANGES: fix every real finding in new commits and run the checks again. If you think a finding is wrong, do not fix it; explain why. Use `{{CLI}} task report <task-id> --state changes_requested --file <report.md>` to record findings/disputes quietly, then report `ready_for_review` with `READY FOR REVIEW {{BRANCH}}@<new sha>` after fixes/checks. The next review still needs the Boss's allowance.
+- CHANGES: fix every real finding in new commits and run the checks again, then send one report: `{{CLI}} task report <task-id> --state ready_for_review --file <report.md>` with `READY FOR REVIEW {{BRANCH}}@<new sha>`, what each finding was and what you did about it. One report per round, not two. Use `--state changes_requested` only instead of it, when you are not ready: you think a finding is wrong (do not fix it, explain why) or you need the Boss to decide something. The next review still needs the Boss's allowance.
 - Do not talk to the reviewer, do not edit its report, do not close it (the next review replaces it).
 
 ## Do not
@@ -34,7 +34,7 @@ You are a worker on the {{PROJ}} project. You work only in your own worktree {{W
 
 ## Final report
 
-Write report files outside the checkout (for example `~/.cache/leha-loop/{{PROJ}}/<task-id>-report.md`) so the report itself does not dirty the code being reviewed.
+Write report files outside the checkout (for example `~/.cache/lexa-flow/{{PROJ}}/<task-id>-report.md`) so the report itself does not dirty the code being reviewed.
 
 Briefly: what was done, the commits, how it was checked (commands, screenshots as file paths), what was not done or is doubtful, and side bugs you noticed but did not fix. Send it through the one `task report` command in your launch brief. Other states are progress, blocked and failed; never report overall Boss complete. Reports are durably retained if delivery fails; do not blindly resend an uncertain message.
 

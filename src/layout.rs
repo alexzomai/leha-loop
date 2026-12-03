@@ -179,7 +179,7 @@ pub fn add_right(ctx: &Ctx, old: &str, new: &str) -> Res<bool> {
 }
 
 pub fn main(ctx: &Ctx, a: &[String]) -> Res<i32> {
-    let arg = |i: usize| a.get(i).map(|s| s.as_str()).ok_or_else(|| fail("usage: leha-loop layout show | find-tab SPACE NAME | add-tab SPACE NAME SPEC | add-space FOLDER TAB SPEC | rm-folder PATH | swap OLD NEW | add-right OLD NEW"));
+    let arg = |i: usize| a.get(i).map(|s| s.as_str()).ok_or_else(|| fail("usage: lf layout show | find-tab SPACE NAME | add-tab SPACE NAME SPEC | add-space FOLDER TAB SPEC | rm-folder PATH | swap OLD NEW | add-right OLD NEW"));
     match arg(0)? {
         "show" => print!("{}", show_all()?),
         "find-tab" => {

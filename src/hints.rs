@@ -2,10 +2,10 @@
 //! checking and reviewing a web app, a CLI, a library and so on.
 //!
 //! They are suggestions, never gates: nothing here may make a command refuse. A worker and a reviewer
-//! get their own section at the end of their rules; the Boss reads everything with `leha-loop hints show`.
+//! get their own section at the end of their rules; the Boss reads everything with `lf hints show`.
 //! A kind's text comes from, in this order:
-//!   1. the project's own copy   ~/.config/leha-loop/hints/<project>/<kind>.md  (`hints copy`, then edit)
-//!   2. the user's own file      ~/.config/leha-loop/hints/<kind>.md            (also how a new kind is added)
+//!   1. the project's own copy   ~/.config/lexa-flow/hints/<project>/<kind>.md  (`hints copy`, then edit)
+//!   2. the user's own file      ~/.config/lexa-flow/hints/<kind>.md            (also how a new kind is added)
 //!   3. the text built into the program
 use crate::bail;
 use crate::config::Ctx;
@@ -158,22 +158,22 @@ pub fn warnings(ctx: &Ctx) -> Vec<String> {
         .filter_map(|k| load(ctx, k))
         .filter(|h| h.text.len() as i64 > ctx.max_hint_kb * 1024)
         .map(|h| {
-            let fix = if h.path.is_some() { "shorten that file".to_string() } else { format!("`leha-loop hints copy {}` makes a copy to shorten", h.kind) };
+            let fix = if h.path.is_some() { "shorten that file".to_string() } else { format!("`lf hints copy {}` makes a copy to shorten", h.kind) };
             format!("the {} hints ({}) are {:.1} KB, over MAX_HINT_KB={}: every worker and reviewer reads them; {fix}", h.kind, h.place(), h.kb(), ctx.max_hint_kb)
         })
         .collect()
 }
 
-/// One line for `leha-loop status`.
+/// One line for `lf status`.
 pub fn summary(ctx: &Ctx) -> String {
     if ctx.kinds.is_empty() {
         return format!("not set (PROJECT_KIND in the config adds hints by kind of project: {})", known(ctx).join(", "));
     }
     let kinds: Vec<String> = ctx.kinds.iter().filter_map(|k| load(ctx, k)).map(|h| if h.source == "built in" { h.kind } else { format!("{} ({})", h.kind, h.source) }).collect();
-    format!("{} — hints for the Boss, workers and reviewers: leha-loop hints show", kinds.join(", "))
+    format!("{} — hints for the Boss, workers and reviewers: lf hints show", kinds.join(", "))
 }
 
-const USAGE: &str = "usage: leha-loop hints [list] | show [kind...] | copy <kind> | diff <kind> | reset <kind>";
+const USAGE: &str = "usage: lf hints [list] | show [kind...] | copy <kind> | diff <kind> | reset <kind>";
 
 pub fn main(ctx: &Ctx, a: &[String]) -> Res<i32> {
     let need = |i: usize| -> Res<Hint> {
@@ -195,7 +195,7 @@ pub fn main(ctx: &Ctx, a: &[String]) -> Res<i32> {
                 for w in warnings(ctx) {
                     println!("warning: {w}");
                 }
-                println!("Read them: leha-loop hints show. Workers and reviewers get their own part automatically.");
+                println!("Read them: lf hints show. Workers and reviewers get their own part automatically.");
             }
             let others: Vec<String> = known(ctx).into_iter().filter(|k| !ctx.kinds.contains(k)).filter_map(|k| base(ctx, &k)).map(|h| format!("  {:<10} {}", h.kind, h.about())).collect();
             if !others.is_empty() {
@@ -208,25 +208,28 @@ pub fn main(ctx: &Ctx, a: &[String]) -> Res<i32> {
                 // Asked before a kind is chosen (the first run): show what there is to choose from.
                 println!("This project has no PROJECT_KIND yet, so there are no hints to show for it.");
                 println!("Kinds:\n{}", known(ctx).iter().filter_map(|k| base(ctx, k)).map(|h| format!("  {:<10} {}", h.kind, h.about())).collect::<Vec<_>>().join("\n"));
-                println!("Read one with `leha-loop hints show <kind>`; set the project's kinds with PROJECT_KIND=(<kind> ...) in the config.");
+                println!("Read one with `lf hints show <kind>`; set the project's kinds with PROJECT_KIND=(<kind> ...) in the config.");
                 return Ok(0);
             }
             for k in &kinds {
                 let Some(h) = load(ctx, k) else { bail!("no hints for the kind \"{k}\". Known kinds: {}", known(ctx).join(", ")) };
                 println!("== {} ({}, {:.1} KB)\n{}\n", h.kind, h.place(), h.kb(), h.text.trim_end());
             }
-            println!("These are suggestions, not rules. To change one for this project: leha-loop hints copy <kind>, then edit the copy.");
+            println!("These are suggestions, not rules. To change one for this project: lf hints copy <kind>, then edit the copy.");
         }
         "copy" => {
             let h = need(1)?;
             let file = project_file(ctx, &h.kind);
             if file.is_file() {
-                println!("{} already exists: edit it (leha-loop hints diff {} shows your changes, reset removes it)", file.display(), h.kind);
+                println!("{}", file.display());
+                eprintln!("it already exists: edit it (lf hints diff {0} shows your changes, lf hints reset {0} removes it)", h.kind);
                 return Ok(0);
             }
             atomic_write(&file, h.text.as_bytes())?;
-            println!("wrote {} from the {} text: edit this copy; it replaces the {} hints for the project {} only", file.display(), h.source, h.kind, ctx.proj);
-            println!("keep it under {} KB; `leha-loop hints diff {}` shows what you changed, `leha-loop hints reset {}` goes back", ctx.max_hint_kb, h.kind, h.kind);
+            // stdout is the path alone, so a script can take it; the explanation goes to stderr
+            println!("{}", file.display());
+            eprintln!("wrote it from the {} text: edit this copy; it replaces the {} hints for the project {} only", h.source, h.kind, ctx.proj);
+            eprintln!("keep it under {} KB; `lf hints diff {}` shows what you changed, `lf hints reset {}` goes back", ctx.max_hint_kb, h.kind, h.kind);
         }
         "diff" => {
             let h = need(1)?;

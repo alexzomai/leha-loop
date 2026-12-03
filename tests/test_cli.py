@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Black-box tests of the leha-loop binary: real temporary Git worktrees and a fake hc (Core).
+"""Black-box tests of the lexa-flow binary: real temporary Git worktrees and a fake hc (Core).
 Never launches agents or touches user projects. Build first: cargo build && python3 tests/test_cli.py"""
 import time
 import concurrent.futures
@@ -13,7 +13,7 @@ import tempfile
 import unittest
 
 ROOT=Path(__file__).resolve().parent.parent
-BIN=os.environ.get('LEHA_LOOP_BIN',str(ROOT/'target/debug/leha-loop'))
+BIN=os.environ.get('LEXA_FLOW_BIN',str(ROOT/'target/debug/lf'))
 HC=r'''#!/usr/bin/env python3
 import fcntl,json,os,sys
 from pathlib import Path
@@ -83,15 +83,15 @@ with open(root/'hc.lock','a') as lock:
 
 class TaskTests(unittest.TestCase):
     def setUp(self):
-        self.tmp=tempfile.TemporaryDirectory(prefix='leha-tasks-')
+        self.tmp=tempfile.TemporaryDirectory(prefix='lexa-tasks-')
         self.root=Path(self.tmp.name); self.repo=self.root/'repo'; self.repo.mkdir()
         self.home=self.root/'home'; self.home.mkdir()
         (self.root/'bin').mkdir(); (self.root/'bin/hc').write_text(HC); (self.root/'bin/hc').chmod(0o755)
-        conf=self.home/'.config/leha-loop';conf.mkdir(parents=True)
+        conf=self.home/'.config/lexa-flow';conf.mkdir(parents=True)
         (conf/'fixture.env').write_text('WORKER_CMD=(fixture-worker --model fixture)\nMERGER_RESET=""\nWORKER_PORTS=4100-4120\nPREFIX=fixture-\n')
-        self.env={k:v for k,v in os.environ.items() if not k.startswith(('FB_','LEHA_','HC_'))}
+        self.env={k:v for k,v in os.environ.items() if not k.startswith(('FB_','LEXA_','HC_'))}
         self.env.update(HOME=str(self.home),FIXTURE=str(self.root),FB_REPO=str(self.repo),FB_PROJ='fixture',FB_TASK_HOME=str(self.root/'durable'),
-            HC_TERMINAL_ID='boss',MAX_PARALLEL_WORKERS='2',LEHA_LOOP_NO_TRUST='1',PATH=str(self.root/'bin')+':/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin',
+            HC_TERMINAL_ID='boss',MAX_PARALLEL_WORKERS='2',LEXA_FLOW_NO_TRUST='1',PATH=str(self.root/'bin')+':/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin',
             GIT_CONFIG_GLOBAL=os.devnull,GIT_CONFIG_SYSTEM=os.devnull,GIT_AUTHOR_NAME='Fixture',GIT_AUTHOR_EMAIL='fixture@example.invalid',GIT_COMMITTER_NAME='Fixture',GIT_COMMITTER_EMAIL='fixture@example.invalid')
         self.db({'boss':{'address':'boss','name':'boss','state':'live','status':{'state':'idle','app':'pi'},'labels':{'herdr.space':'boss-space'}}})
         self.git('init','-q','-b','main')
@@ -129,7 +129,7 @@ class TaskTests(unittest.TestCase):
     def approve(self,t):
         self.report_as(t,'ready_for_review')
         head=self.git('rev-parse','HEAD',where=t['worktree'])
-        review=self.home/'.cache/leha-loop/fixture/reviews'/('review-'+t['branch']+'.md')
+        review=self.home/'.cache/lexa-flow/fixture/reviews'/('review-'+t['branch']+'.md')
         review.write_text(t['branch']+'@'+head+': APPROVED — fixture\n')
         self.report_as(t,'approved');return head
     def layout(self):return json.loads((self.root/'layout.json').read_text())['value']
@@ -145,9 +145,9 @@ class TaskTests(unittest.TestCase):
     def test_native_launch_and_metadata(self):
         t=self.launch(self.add());call=self.calls('run')[0]
         self.assertEqual(call[call.index('--parent')+1],'boss');self.assertIn('--keep',call);self.assertIn('--outlive-parent',call)
-        self.assertIn('leha.task='+t['id'],call);self.assertIn('leha.project=fixture',call);self.assertEqual(t['state'],'working')
+        self.assertIn('lexa.task='+t['id'],call);self.assertIn('lexa.project=fixture',call);self.assertEqual(t['state'],'working')
         self.assertIn('FB_PROJ=fixture',call);self.assertIn('FB_REPO='+str(self.repo),call);self.assertIn('FB_TASK_HOME='+str(self.root/'durable'),call)
-        runtime=json.loads((self.home/'.cache/leha-loop/fixture/state.json').read_text())
+        runtime=json.loads((self.home/'.cache/lexa-flow/fixture/state.json').read_text())
         self.assertEqual(runtime['feature']['task_id'],t['id']);self.assertEqual(call[call.index('--cwd')+1],t['worktree']);self.assertEqual(runtime['feature']['parent'],'boss')
         space=self.layout()['spaces'][-1];self.assertEqual(space['folder'],t['worktree'])
         self.assertTrue(any('herdr.space='+space['id'] in c for c in self.calls('label')))
@@ -235,15 +235,15 @@ class TaskTests(unittest.TestCase):
     def test_legacy_worker_can_be_adopted_without_restarting_it(self):
         wt=self.root/'legacy';self.git('worktree','add','-qb','legacy',str(wt),'main')
         db=self.db();db['legacy-worker']={'address':'legacy-worker','name':'legacy-worker','parent':'boss','state':'live','status':{'state':'idle','app':'claude-code'},'labels':{}};self.db(db)
-        self.cli('list');runtime=self.home/'.cache/leha-loop/fixture/state.json'
+        self.cli('list');runtime=self.home/'.cache/lexa-flow/fixture/state.json'
         runtime.write_text(json.dumps({'legacy':{'worker':'legacy-worker','term':'legacy-worker','parent':'boss','wt':str(wt),'port':'4110','phase':'working','task':str(self.brief)}}))
         key=self.add();self.cli('start',key);self.assertFalse(self.calls('run'))
         adopted=self.cli('adopt','legacy','--owns','b.txt');self.assertEqual(adopted['terminal'],'legacy-worker');self.assertFalse(self.calls('run'))
         self.cli('schedule');self.assertEqual(len(self.calls('run')),1)
     def test_cache_loss_does_not_lose_registry(self):
-        t=self.launch(self.add());shutil.rmtree(self.home/'.cache/leha-loop');self.assertEqual(self.task(t['id'])['terminal'],t['terminal'])
+        t=self.launch(self.add());shutil.rmtree(self.home/'.cache/lexa-flow');self.assertEqual(self.task(t['id'])['terminal'],t['terminal'])
     def test_cache_loss_does_not_reuse_another_tasks_reserved_port(self):
-        a=self.launch(self.add('one'));shutil.rmtree(self.home/'.cache/leha-loop')
+        a=self.launch(self.add('one'));shutil.rmtree(self.home/'.cache/lexa-flow')
         b=self.launch(self.add('two','b.txt'));self.assertNotEqual(a['port'],b['port'])
     def test_failed_live_worker_keeps_ownership_until_explicit_resolution(self):
         t=self.launch(self.add());self.report_as(t,'failed');self.call('cancel',t['id'],ok=False)
@@ -265,7 +265,7 @@ class TaskTests(unittest.TestCase):
     def test_revoked_review_cannot_be_accepted_after_merge(self):
         t=self.launch(self.add());head=self.change(t);self.approve(t)
         self.git('-c','commit.gpgsign=false','merge','--no-ff','-m','fixture merge','feature')
-        (self.home/'.cache/leha-loop/fixture/reviews/review-feature.md').write_text('feature@'+head+': CHANGES REQUESTED — revoked\n')
+        (self.home/'.cache/lexa-flow/fixture/reviews/review-feature.md').write_text('feature@'+head+': CHANGES REQUESTED — revoked\n')
         self.call('accept',t['id'],ok=False);self.assertEqual(self.task(t['id'])['state'],'approved')
     def test_kept_shell_can_resume_but_unknown_live_program_cannot(self):
         t=self.launch(self.add());db=self.db();db[t['terminal']].update(status=None,argv=['/bin/bash']);self.db(db)
@@ -310,7 +310,7 @@ class TaskTests(unittest.TestCase):
         wt=self.feature();(wt/'plan.txt').write_text('plan\n');self.git('add','.',where=wt);self.git('-c','commit.gpgsign=false','commit','-qm','plan',where=wt)
         t=self.launch(self.slice('sber-client'));self.assertEqual(t['base'],'sber');self.assertEqual(t['into'],'sber')
         self.assertEqual(self.git('rev-parse','HEAD',where=t['worktree']),self.git('rev-parse','sber'));self.assertNotEqual(self.git('rev-parse','sber'),self.git('rev-parse','main'))
-        runtime=json.loads((self.home/'.cache/leha-loop/fixture/state.json').read_text());self.assertEqual(runtime['sber-client']['base'],'sber')
+        runtime=json.loads((self.home/'.cache/lexa-flow/fixture/state.json').read_text());self.assertEqual(runtime['sber-client']['base'],'sber')
         prompt=self.calls('run')[0][-1];self.assertIn('one slice of the feature sber',prompt);self.assertIn('base sber',prompt)
     def test_slices_merge_into_the_feature_and_release_dependent_slices_there(self):
         wt=self.feature();a=self.slice('sber-client');b=self.slice('sber-wire','b.txt',[a]);self.cli('start',b)
@@ -379,7 +379,7 @@ class TaskTests(unittest.TestCase):
     def test_reviewer_is_a_child_of_the_recorded_worker_in_a_pane_beside_it(self):
         t=self.ready();self.call('feature',cmd='review');call=self.calls('run')[-1]
         self.assertEqual(call[call.index('--parent')+1],t['terminal']);self.assertIn('--outlive-parent',call);self.assertNotIn('--no-parent',call)
-        self.assertEqual(call[call.index('--cwd')+1],t['worktree']);self.assertIn('leha.role=reviewer',call)
+        self.assertEqual(call[call.index('--cwd')+1],t['worktree']);self.assertIn('lexa.role=reviewer',call)
         panes=self.panes(self.layout());self.assertEqual(panes[panes.index(t['terminal'])+1],[v for v in self.db().values() if v['name']=='fixture-review-feature'][0]['address'])
         self.assertTrue(any('herdr.space=worker-space' in c and 'herdr.tab=worker-tab' in c for c in self.calls('label')))
         self.call('feature',cmd='review',ok=False)
@@ -389,11 +389,11 @@ class TaskTests(unittest.TestCase):
         new=[k for k,v in self.db().items() if v['name']=='fixture-review-feature'];self.assertEqual(len(new),1)
         panes=self.panes(self.layout());self.assertIn(self.db()[new[0]]['address'],panes);self.assertEqual(len(panes),2);self.assertTrue(self.calls('kill'))
     def test_dead_or_unknown_worker_keeps_the_previous_reviewer_and_report(self):
-        t=self.ready();report=self.home/'.cache/leha-loop/fixture/reviews/review-feature.md';report.write_text('Keep this report')
+        t=self.ready();report=self.home/'.cache/lexa-flow/fixture/reviews/review-feature.md';report.write_text('Keep this report')
         self.finish_terminal(t);runs=len(self.calls('run'));self.call('feature',cmd='review',ok=False)
         self.assertEqual(report.read_text(),'Keep this report');self.assertEqual(len(self.calls('run')),runs);self.assertFalse(self.calls('kill'));self.assertFalse(self.calls('rm'))
     def test_merger_and_dev_server_are_independent_terminals(self):
-        conf=self.home/'.config/leha-loop/fixture.env';conf.write_text(conf.read_text()+'DEV_CMD=(fixture-dev --port 1)\n')
+        conf=self.home/'.config/lexa-flow/fixture.env';conf.write_text(conf.read_text()+'DEV_CMD=(fixture-dev --port 1)\n')
         self.call(cmd='team-up');runs=self.calls('run');self.assertEqual(len(runs),2)
         for call in runs:self.assertIn('--no-parent',call);self.assertIn('--keep',call);self.assertNotIn('--parent',call)
         self.assertEqual([t['name'] for t in self.layout()['spaces'][0]['tabs']],['merge','dev'])
@@ -403,31 +403,31 @@ class TaskTests(unittest.TestCase):
         boss=run('playbook');self.assertEqual(boss.returncode,0);self.assertIn('Slice every feature',boss.stdout);self.assertNotIn('$F/',boss.stdout)
         self.assertIn('Durable tasks',run('playbook','tasks').stdout);self.assertIn('WORKER_CMD=',run('playbook','config').stdout);self.assertNotEqual(run('playbook','nope').returncode,0)
         skills=self.root/'agent-skills';r=run('install-skill',skills);self.assertEqual(r.returncode,0,r.stderr)
-        stub=(skills/'SKILL.md').read_text();self.assertIn('name: leha-loop',stub);self.assertIn('leha-loop playbook',stub);self.assertNotIn('Slice every feature',stub)
+        stub=(skills/'SKILL.md').read_text();self.assertIn('name: lexa-flow',stub);self.assertIn('lf playbook',stub);self.assertNotIn('Slice every feature',stub)
         self.assertIn('already up to date',run('install-skill',skills).stdout)
         (skills/'SKILL.md').write_text('---\nname: something-else\n---\n');self.assertNotEqual(run('install-skill',skills).returncode,0)
         self.assertEqual(run('install-skill','--force',skills).returncode,0);self.assertEqual((skills/'SKILL.md').read_text(),stub)
-        r=run('install-skill','claude');self.assertEqual(r.returncode,0,r.stderr);self.assertEqual((self.home/'.claude/skills/leha-loop/SKILL.md').read_text(),stub)
+        r=run('install-skill','claude');self.assertEqual(r.returncode,0,r.stderr);self.assertEqual((self.home/'.claude/skills/lexa-flow/SKILL.md').read_text(),stub)
         self.assertNotEqual(run('install-skill').returncode,0)  # outside a repository there is no project to install into
     def test_skill_is_installed_into_one_project_without_touching_its_history(self):
         r=self.call(cmd='install-skill');self.assertIn('other projects are not affected',r.stdout)
-        skill=self.repo/'.claude/skills/leha-loop/SKILL.md';self.assertIn('leha-loop playbook',skill.read_text())
+        skill=self.repo/'.claude/skills/lexa-flow/SKILL.md';self.assertIn('lf playbook',skill.read_text())
         self.assertFalse((self.home/'.claude/skills').exists());self.assertEqual(self.git('status','--porcelain'),'')
-        self.call(cmd='install-skill');self.assertEqual((self.repo/'.git/info/exclude').read_text().count('leha-loop'),1)
+        self.call(cmd='install-skill');self.assertEqual((self.repo/'.git/info/exclude').read_text().count('lexa-flow'),1)
         t=self.launch(self.add());self.assertFalse((Path(t['worktree'])/'.claude').exists())
-        self.call('--remove',cmd='install-skill');self.assertFalse(skill.exists());self.assertIn('no leha-loop skill',self.call('--remove',cmd='install-skill').stdout)
+        self.call('--remove',cmd='install-skill');self.assertFalse(skill.exists());self.assertIn('no lexa-flow skill',self.call('--remove',cmd='install-skill').stdout)
     def test_review_without_a_verdict_is_not_a_round_and_any_reviewer_program_works(self):
-        conf=self.home/'.config/leha-loop/fixture.env';conf.write_text(conf.read_text()+'MAX_REVIEW_ROUNDS=1\nREVIEWER_MODEL=none\nREVIEWER_CMD=(other-reviewer --flag)\n')
+        conf=self.home/'.config/lexa-flow/fixture.env';conf.write_text(conf.read_text()+'MAX_REVIEW_ROUNDS=1\nREVIEWER_MODEL=none\nREVIEWER_CMD=(other-reviewer --flag)\n')
         t=self.ready();self.call('feature',cmd='review');call=self.calls('run')[-1]
         self.assertEqual(call[call.index('other-reviewer'):-1],['other-reviewer','--flag']);self.assertNotIn('--add-dir',call);self.assertIn('Review the branch feature',call[-1])
         # the reviewer died without a report: the retry is still round 1, within the limit of 1
-        out=self.call('feature',cmd='review-ok').stdout;self.assertIn('round 1',out);self.assertIn('leha-loop babysit w-feature',out);self.call('feature',cmd='review')
-        head=self.git('rev-parse','HEAD',where=t['worktree']);(self.home/'.cache/leha-loop/fixture/reviews/review-feature.md').write_text('feature@'+head+': CHANGES REQUESTED — x\n')
+        out=self.call('feature',cmd='review-ok').stdout;self.assertIn('round 1',out);self.assertIn('lf babysit w-feature',out);self.call('feature',cmd='review')
+        head=self.git('rev-parse','HEAD',where=t['worktree']);(self.home/'.cache/lexa-flow/fixture/reviews/review-feature.md').write_text('feature@'+head+': CHANGES REQUESTED — x\n')
         r=self.call('feature',cmd='review-ok',ok=False);self.assertEqual(r.returncode,3);self.assertIn('round 2',r.stderr)
     def test_brief_of_an_unstarted_task_can_be_replaced(self):
         a=self.add('one');b=self.add('two','b.txt',[a]);new=self.root/'new.md';new.write_text('Clearer brief.')
         self.cli('brief',b,'--file',new);self.assertEqual(Path(self.task(b)['brief']).read_text(),'Clearer brief.')
-        self.launch(a);r=self.call('brief',a,'--file',new,ok=False);self.assertIn('leha-loop send',r.stderr)
+        self.launch(a);r=self.call('brief',a,'--file',new,ok=False);self.assertIn('lf send',r.stderr)
     def test_role_names_work_with_and_without_the_suffix(self):
         for name in ['slice-worker','slice-worker.md','boss']:
             self.assertEqual(subprocess.run([BIN,'roles',name],env=self.env,capture_output=True).returncode,0,name)
@@ -440,7 +440,7 @@ class TaskTests(unittest.TestCase):
         self.env['SLICE_DEPTH']='fine';self.feature();t=self.launch(self.slice('sber-client'));self.assertIn('about 150 changed lines',self.calls('run')[0][-1])
         self.change(t,body='x\n'*200);self.assertEqual(self.report_as(t,'ready_for_review')['size']['limit'],150)
     def test_any_agent_program_can_play_each_role(self):
-        conf=self.home/'.config/leha-loop/fixture.env';base=conf.read_text()
+        conf=self.home/'.config/lexa-flow/fixture.env';base=conf.read_text()
         def review(extra):
             conf.write_text(base+extra);t=self.ready() if not hasattr(self,'_t') else self._t;self._t=t
             self.call('feature',cmd='review-ok');self.call('feature',cmd='review');c=self.calls('run')[-1];return c[c.index('env')+4:]
@@ -455,7 +455,7 @@ class TaskTests(unittest.TestCase):
         self.launch(self.add('second','b.txt'));c=self.calls('run')[-1];i=c.index('my-agent');self.assertEqual(c[i:i+3],['my-agent','run','--task']);self.assertEqual(c[i+4:],['--yes'])
         conf.write_text(base+'WORKER_HARNESS=gemini\n');self.assertIn('WORKER_HARNESS must be claude, codex or other',self.call(cmd='status',ok=False).stderr)
     def test_merge_wait_reports_what_git_says_and_the_team_can_be_stopped(self):
-        self.env['LEHA_LOOP_TEST_FAST']='1';self.call(cmd='team-up');t=self.launch(self.add());self.change(t);self.approve(t)
+        self.env['LEXA_FLOW_TEST_FAST']='1';self.call(cmd='team-up');t=self.launch(self.add());self.change(t);self.approve(t)
         def merger(state):
             db=self.db();m=next(k for k,v in db.items() if v.get('name')=='fixture-merger');db[m]['status']['state']=state;self.db(db)
         merger('idle')
@@ -467,7 +467,7 @@ class TaskTests(unittest.TestCase):
         self.assertIn('no watchdog is running',self.call('--stop',cmd='watch').stdout)
         w=subprocess.Popen([BIN,'watch'],cwd=self.repo,env=self.env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         for _ in range(50):
-            if (self.home/'.cache/leha-loop/fixture/watch.pid').exists():break
+            if (self.home/'.cache/lexa-flow/fixture/watch.pid').exists():break
             time.sleep(0.1)
         self.assertIn('watchdog stopped',self.call('--stop',cmd='watch').stdout);self.assertEqual(w.wait(timeout=5),0,'a stopped watchdog is not a failed command')
         time.sleep(1)  # a fake hc the watchdog had just started may still be writing its call log
@@ -479,15 +479,15 @@ class TaskTests(unittest.TestCase):
         if 'idle_min' in kw:t['status_ms']=int(time.time()*1000)-kw.pop('idle_min')*60000
         t.update(kw);self.db(db);return key
     def run_cmd(self,cmd,*args,env=None):
-        return subprocess.run([BIN,cmd,*map(str,args)],cwd=self.repo,env={**self.env,'LEHA_LOOP_TEST_FAST':'1',**(env or {})},text=True,capture_output=True,timeout=60)
+        return subprocess.run([BIN,cmd,*map(str,args)],cwd=self.repo,env={**self.env,'LEXA_FLOW_TEST_FAST':'1',**(env or {})},text=True,capture_output=True,timeout=60)
     def reviewing(self):
         t=self.ready();self.call('feature',cmd='review');return t,'fixture-review-feature'
     def write_review(self,t,verdict):
         head=self.git('rev-parse','HEAD',where=t['worktree'])
-        (self.home/'.cache/leha-loop/fixture/reviews/review-feature.md').write_text('feature@'+head+': '+verdict+' — fixture\n');return head
+        (self.home/'.cache/lexa-flow/fixture/reviews/review-feature.md').write_text('feature@'+head+': '+verdict+' — fixture\n');return head
 
     def test_trust_dialog_of_a_new_worktree_is_accepted_for_each_agent_program(self):
-        del self.env['LEHA_LOOP_NO_TRUST'];self.env['LEHA_LOOP_TEST_FAST']='1';self.env['HC_NEW_STATUS']='blocked';self.env['MAX_PARALLEL_WORKERS']='4'
+        del self.env['LEXA_FLOW_NO_TRUST'];self.env['LEXA_FLOW_TEST_FAST']='1';self.env['HC_NEW_STATUS']='blocked';self.env['MAX_PARALLEL_WORKERS']='4'
         # Claude Code: the cursor starts on "No, exit", so it must move before Enter
         self.env['HC_NEW_SCREEN']='Do you trust the files in this folder?\n❯ No, exit\n  Yes, I trust this folder\n'
         t=self.launch(self.add('one'));keys=[c[1:] for c in self.calls('keys')];self.assertEqual(keys,[[t['terminal'],'down'],[t['terminal'],'enter']])
@@ -504,7 +504,7 @@ class TaskTests(unittest.TestCase):
         self.launch(self.add('three','c.txt'));self.assertEqual(len(self.calls('keys')),7)
     def test_merge_wait_reports_only_after_the_merger_has_finished_its_checks(self):
         self.call(cmd='team-up');t=self.launch(self.add());self.change(t);self.approve(t);self.term('fixture-merger',status='idle',turn=1)
-        fast={**self.env,'LEHA_LOOP_TEST_FAST':'1'}
+        fast={**self.env,'LEXA_FLOW_TEST_FAST':'1'}
         p=subprocess.Popen([BIN,'merge','--wait','feature'],cwd=self.repo,env=fast,text=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
         for _ in range(100):
             if any('Command: merge feature' in c[2] for c in self.calls('send')):break
@@ -526,7 +526,7 @@ class TaskTests(unittest.TestCase):
     def test_project_kind_gives_each_role_its_hints_and_no_kind_gives_none(self):
         self.launch(self.add('plain'));self.assertNotIn('Hints for this kind of project',self.calls('run')[0][-1])
         self.assertIn('Kind: not set',self.call(cmd='status').stdout)
-        conf=self.home/'.config/leha-loop/fixture.env';conf.write_text(conf.read_text()+'PROJECT_KIND=(web cli)\n')
+        conf=self.home/'.config/lexa-flow/fixture.env';conf.write_text(conf.read_text()+'PROJECT_KIND=(web cli)\n')
         self.assertIn('Kind: web, cli',self.call(cmd='status').stdout)
         t=self.launch(self.add('feature','b.txt'));prompt=self.calls('run')[1][-1]
         self.assertIn('## Hints for this kind of project (web, cli)',prompt);self.assertIn('not rules',prompt);self.assertIn('you decide',prompt)
@@ -538,21 +538,21 @@ class TaskTests(unittest.TestCase):
         # a scalar with spaces works too; the config can turn the hints off again
         conf.write_text(conf.read_text().replace('PROJECT_KIND=(web cli)','PROJECT_KIND="web  backend"'));self.assertIn('Kind: web, backend',self.call(cmd='status').stdout)
     def test_unknown_kind_is_refused_and_a_kind_of_your_own_works(self):
-        conf=self.home/'.config/leha-loop/fixture.env';base=conf.read_text()
+        conf=self.home/'.config/lexa-flow/fixture.env';base=conf.read_text()
         conf.write_text(base+'PROJECT_KIND=(web gamedev)\n');r=self.run_cmd('status');self.assertNotEqual(r.returncode,0)
         self.assertIn('no hints for the kind "gamedev"',r.stderr);self.assertIn('web, backend, mobile, cli, library, data, desktop, infra, extension',r.stderr);self.assertIn('hints/gamedev.md',r.stderr)
         conf.write_text(base+'PROJECT_KIND=(../../etc)\n');self.assertNotEqual(self.run_cmd('status').returncode,0)
-        own=self.home/'.config/leha-loop/hints';own.mkdir();(own/'gamedev.md').write_text('# gamedev — games\n\n- Keep the frame rate steady.\n')
+        own=self.home/'.config/lexa-flow/hints';own.mkdir();(own/'gamedev.md').write_text('# gamedev — games\n\n- Keep the frame rate steady.\n')
         conf.write_text(base+'PROJECT_KIND=(gamedev)\n');out=self.call(cmd='hints').stdout;self.assertIn('gamedev',out);self.assertIn('your own',out);self.assertIn('games',out)
         t=self.launch(self.add());self.assertIn('### gamedev\n- Keep the frame rate steady.',self.calls('run')[0][-1])  # no role sections: the whole file
     def test_boss_edits_a_project_copy_of_the_hints(self):
-        conf=self.home/'.config/leha-loop/fixture.env';conf.write_text(conf.read_text()+'PROJECT_KIND=(web)\n')
+        conf=self.home/'.config/lexa-flow/fixture.env';conf.write_text(conf.read_text()+'PROJECT_KIND=(web)\n')
         out=self.call(cmd='hints').stdout;self.assertIn('built in',out);self.assertIn('sites and web apps',out);self.assertIn('Other kinds:',out);self.assertIn('extension',out)
         show=self.call('show',cmd='hints').stdout;self.assertIn('## Boss',show);self.assertIn('## Reviewer',show);self.assertIn('hints copy',show)
         self.assertIn('## Worker',self.call('show','cli',cmd='hints').stdout)
         self.assertIn('uses the built in text unchanged',self.call('diff','web',cmd='hints').stdout)
-        copy=self.home/'.config/leha-loop/hints/fixture/web.md';out=self.call('copy','web',cmd='hints').stdout;self.assertIn(str(copy),out);self.assertTrue(copy.is_file())
-        self.assertIn('is the same as',self.call('diff','web',cmd='hints').stdout);self.assertIn('already exists',self.call('copy','web',cmd='hints').stdout)
+        copy=self.home/'.config/lexa-flow/hints/fixture/web.md';r=self.call('copy','web',cmd='hints');self.assertEqual(r.stdout.strip(),str(copy));self.assertIn('edit this copy',r.stderr);self.assertTrue(copy.is_file())
+        self.assertIn('is the same as',self.call('diff','web',cmd='hints').stdout);r=self.call('copy','web',cmd='hints');self.assertEqual(r.stdout.strip(),str(copy));self.assertIn('already exists',r.stderr)
         text=copy.read_text().replace('- Look at the result in a real browser','- PROJECT RULE OF THUMB: desktop only, this is an internal tool. Look at the result in a real browser');copy.write_text(text)
         diff=self.call('diff','web',cmd='hints').stdout;self.assertIn('+- PROJECT RULE OF THUMB',diff);self.assertIn('-- Look at the result in a real browser',diff)
         self.assertIn('web (project copy)',self.call(cmd='status').stdout);self.assertIn('project copy',self.call(cmd='hints').stdout)
@@ -563,18 +563,43 @@ class TaskTests(unittest.TestCase):
         conf.write_text(conf.read_text().replace('PROJECT_KIND=(web)\n',''));self.assertIn('has no kind',self.call(cmd='hints').stdout)
         out=self.call('show',cmd='hints').stdout;self.assertIn('no PROJECT_KIND yet',out);self.assertIn('extension',out);self.assertIn('hints show <kind>',out)  # the first run asks before a kind is set
     def test_oversized_hints_are_reported_but_still_used(self):
-        conf=self.home/'.config/leha-loop/fixture.env';conf.write_text(conf.read_text()+'PROJECT_KIND=(web)\nMAX_HINT_KB=1\n')
+        conf=self.home/'.config/lexa-flow/fixture.env';conf.write_text(conf.read_text()+'PROJECT_KIND=(web)\nMAX_HINT_KB=1\n')
         for out in (self.call(cmd='status').stdout,self.call(cmd='hints').stdout):
             self.assertIn('warning: the web hints (built in) are 2.5 KB, over MAX_HINT_KB=1',out);self.assertIn('hints copy web',out)
         r=self.call('start',self.add());self.assertIn('note: the web hints',r.stderr);self.assertIn('a phone width',self.calls('run')[0][-1])  # a warning, not a refusal
         self.call('copy','web',cmd='hints');out=self.call(cmd='status').stdout;self.assertIn('shorten that file',out);self.assertIn('hints/fixture/web.md',out)
-        (self.home/'.config/leha-loop/hints/fixture/web.md').write_text('# web — short\n\n## Worker\n- One hint.\n');self.assertNotIn('warning',self.call(cmd='status').stdout)
+        (self.home/'.config/lexa-flow/hints/fixture/web.md').write_text('# web — short\n\n## Worker\n- One hint.\n');self.assertNotIn('warning',self.call(cmd='status').stdout)
         conf.write_text(conf.read_text().replace('MAX_HINT_KB=1','MAX_HINT_KB=0'));self.call('reset','web',cmd='hints');self.assertNotIn('warning',self.call(cmd='status').stdout)
     def test_output_cut_short_by_a_pipe_ends_quietly(self):
         self.launch(self.add())
         p=subprocess.Popen([BIN,'status'],cwd=self.repo,env=self.env,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
-        p.stdout.readline();p.stdout.close();err=p.stderr.read().decode();p.wait(timeout=30)   # what `leha-loop status | head -1` does
+        p.stdout.readline();p.stdout.close();err=p.stderr.read().decode();p.wait(timeout=30)   # what `lf status | head -1` does
         self.assertNotIn('panicked',err);self.assertNotIn('Broken pipe',err)
+    def test_boss_note_reaches_this_and_every_later_reviewer(self):
+        t=self.launch(self.add());self.change(t);self.report_as(t,'ready_for_review');self.term(t['terminal'],status='idle')
+        self.call('feature','An empty description is allowed.',cmd='review-ok');self.assertTrue(any('Boss: An empty description is allowed.' in c[2] for c in self.calls('send')))
+        self.call('feature',cmd='review');first=self.calls('run')[-1][-1];self.assertIn("The Boss's notes for the reviews of this branch",first);self.assertIn('- round 1: An empty description is allowed.',first)
+        self.write_review(t,'CHANGES REQUESTED');self.change(t,body='fixed\n');self.report_as(t,'ready_for_review')  # one report after a fix round is enough
+        self.assertEqual(self.task(t['id'])['state'],'ready_for_review');self.term(t['terminal'],status='idle')
+        self.call('feature',cmd='review-ok');self.call('feature',cmd='review');second=self.calls('run')[-1][-1];self.assertIn('- round 1: An empty description is allowed.',second)
+        self.write_review(t,'CHANGES REQUESTED');self.change(t,body='again\n');self.report_as(t,'ready_for_review');self.term(t['terminal'],status='idle')
+        self.call('feature','Only Basic and Bearer keep their scheme.',cmd='review-ok');self.call('feature',cmd='review');third=self.calls('run')[-1][-1]
+        self.assertIn('- round 1: An empty description is allowed.\n- round 3: Only Basic and Bearer keep their scheme.',third)
+        # a branch reviewed without a note gets no notes section
+        o=self.launch(self.add('other','b.txt'));self.change(o,file='b.txt');self.report_as(o,'ready_for_review');self.term(o['terminal'],status='idle')
+        self.call('other',cmd='review-ok');self.call('other',cmd='review');self.assertNotIn("The Boss's notes",self.calls('run')[-1][-1])
+    def test_review_ok_and_send_can_wait_for_the_turn_themselves(self):
+        t=self.launch(self.add());self.change(t);self.report_as(t,'ready_for_review');w=t['terminal']
+        self.term(w,status='idle',turn=3,after_send={'state':'idle','turn':4,'screen':'REVIEW APPROVED feature@abc\n'})
+        r=self.run_cmd('review-ok','--babysit','feature');self.assertEqual(r.returncode,0,r.stderr);self.assertIn('review allowed (round 1)',r.stdout);self.assertIn('REVIEW APPROVED feature@abc',r.stdout);self.assertIn('turn 4',r.stdout)
+        self.term(w,status='idle',turn=4,after_send={'state':'blocked','turn':5,'screen':'Allow this? [y/n]\n'})
+        r=self.run_cmd('send','--babysit',w,'please continue');self.assertEqual(r.returncode,2);self.assertIn('sent to',r.stdout);self.assertIn('BLOCKED',r.stdout)
+        self.assertIn('usage',self.run_cmd('send','--babysit',w).stderr)
+    def test_the_full_name_is_the_same_program(self):
+        full=str(Path(BIN).with_name('lexa-flow'));short=subprocess.run([BIN,'help'],capture_output=True,text=True)
+        long=subprocess.run([full,'help'],capture_output=True,text=True);self.assertEqual(long.returncode,0);self.assertEqual(long.stdout,short.stdout);self.assertIn('lf <command> --help',long.stdout)
+        r=subprocess.run([full,'status'],cwd=self.repo,env=self.env,capture_output=True,text=True);self.assertEqual(r.returncode,0,r.stderr);self.assertIn('Project: fixture',r.stdout)
+        self.assertEqual(subprocess.run([full,'nope'],capture_output=True,text=True).returncode,2)
     def test_verdict_exit_codes_are_the_contract(self):
         t=self.launch(self.add());self.change(t)
         r=self.run_cmd('verdict','feature');self.assertEqual(r.returncode,5,r.stdout+r.stderr);self.assertIn('NONE',r.stdout)
@@ -587,7 +612,7 @@ class TaskTests(unittest.TestCase):
         r=self.run_cmd('verdict','no-such-branch');self.assertEqual(r.returncode,1);self.assertIn('no branch',r.stderr)
     def test_unknown_command_exits_2_and_help_lists_commands(self):
         r=subprocess.run([BIN,'no-such-command'],cwd=self.repo,env=self.env,text=True,capture_output=True)
-        self.assertEqual(r.returncode,2);self.assertIn('unknown command',r.stderr);self.assertIn('leha-loop help',r.stderr)
+        self.assertEqual(r.returncode,2);self.assertIn('unknown command',r.stderr);self.assertIn('lf help',r.stderr)
         for a in (['help'],['--help'],[]):
             out=subprocess.run([BIN,*a],cwd=self.repo,env=self.env,text=True,capture_output=True).stdout
             for c in ['team-up','babysit','review-ok','feature','playbook','install-skill']:self.assertIn(c,out)
@@ -613,7 +638,7 @@ class TaskTests(unittest.TestCase):
         r=self.run_cmd('babysit',w);self.assertEqual(r.returncode,1);self.assertIn('usage limit',r.stdout)
         # a turn that ended while the agent's own background command runs is not the end
         self.term(w,status='idle',turn=4,screen='waiting for my reviewer\n  1 shell still running\n')
-        p=subprocess.Popen([BIN,'babysit',w],cwd=self.repo,env={**self.env,'LEHA_LOOP_TEST_FAST':'1'},text=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+        p=subprocess.Popen([BIN,'babysit',w],cwd=self.repo,env={**self.env,'LEXA_FLOW_TEST_FAST':'1'},text=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
         time.sleep(1);self.assertIsNone(p.poll(),'babysit must keep waiting while a background shell runs')
         self.term(w,turn=5,screen='REVIEW APPROVED feature@abc\n');out,_=p.communicate(timeout=30)
         self.assertEqual(p.returncode,0);self.assertIn('REVIEW APPROVED',out)
@@ -634,7 +659,7 @@ class TaskTests(unittest.TestCase):
         r=self.run_cmd('wait-review','feature');self.assertEqual(r.returncode,1);self.assertIn('without a verdict',r.stdout);self.assertIn('I could not finish',r.stdout)
         self.term(rv,state='finished');r=self.run_cmd('wait-review','feature');self.assertEqual(r.returncode,1);self.assertIn('is gone',r.stdout)
         # a verdict for an older commit is not a verdict for this review
-        (self.home/'.cache/leha-loop/fixture/reviews/review-feature.md').write_text('feature@0000000: APPROVED — old\n')
+        (self.home/'.cache/lexa-flow/fixture/reviews/review-feature.md').write_text('feature@0000000: APPROVED — old\n')
         self.assertEqual(self.run_cmd('wait-review','feature').returncode,1)
         self.write_review(t,'CHANGES REQUESTED');r=self.run_cmd('wait-review','feature')
         self.assertEqual(r.returncode,0,r.stdout+r.stderr);self.assertIn('CHANGES',r.stdout);self.assertIn('review-feature.md',r.stdout)
@@ -663,17 +688,17 @@ class TaskTests(unittest.TestCase):
         out=once();self.assertIn('merge not done',out);self.assertIn('NOT MERGED — checks failed',out)
         self.term('fixture-merger',status='blocked');self.assertIn('merger fixture-merger is BLOCKED',once())
         self.term('fixture-merger',state='finished');self.assertIn('merger fixture-merger is gone',once())
-        conf=self.home/'.config/leha-loop/fixture.env';conf.write_text(conf.read_text()+'DEV_CMD=(fixture-dev)\n');self.assertIn('dev server fixture-dev is down',once())
+        conf=self.home/'.config/lexa-flow/fixture.env';conf.write_text(conf.read_text()+'DEV_CMD=(fixture-dev)\n');self.assertIn('dev server fixture-dev is down',once())
     def test_watchdog_exits_only_for_a_problem_it_has_not_reported(self):
         t=self.launch(self.add());self.term(t['terminal'],status='blocked')
-        r=self.run_cmd('watch','1');self.assertEqual(r.returncode,0);self.assertIn('* feature: worker',r.stdout);self.assertIn('start `leha-loop watch` again',r.stdout)
-        p=subprocess.Popen([BIN,'watch','1'],cwd=self.repo,env={**self.env,'LEHA_LOOP_TEST_FAST':'1'},text=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+        r=self.run_cmd('watch','1');self.assertEqual(r.returncode,0);self.assertIn('* feature: worker',r.stdout);self.assertIn('start `lf watch` again',r.stdout)
+        p=subprocess.Popen([BIN,'watch','1'],cwd=self.repo,env={**self.env,'LEXA_FLOW_TEST_FAST':'1'},text=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
         time.sleep(1.5);self.assertIsNone(p.poll(),'a problem already reported must not end the watchdog again')
         self.term('boss',screen='');self.call(cmd='team-up');self.term('fixture-merger',state='finished')  # a new problem appears
         out,_=p.communicate(timeout=30);self.assertIn('* merger fixture-merger is gone',out);self.assertIn('  feature: worker',out);time.sleep(0.5)
     def test_restart_dev_puts_the_new_server_in_the_old_place(self):
         r=self.run_cmd('restart-dev');self.assertNotEqual(r.returncode,0);self.assertIn('DEV_CMD is not set',r.stderr)
-        conf=self.home/'.config/leha-loop/fixture.env';conf.write_text(conf.read_text()+'DEV_CMD=(fixture-dev --port 1)\n')
+        conf=self.home/'.config/lexa-flow/fixture.env';conf.write_text(conf.read_text()+'DEV_CMD=(fixture-dev --port 1)\n')
         self.call(cmd='team-up');old=self.term('fixture-dev');self.assertIn(old,self.panes(self.layout()))
         r=self.run_cmd('restart-dev');self.assertEqual(r.returncode,0,r.stderr);new=self.term('fixture-dev')
         self.assertNotEqual(old,new);self.assertIn(old+' -> '+new,r.stdout);panes=self.panes(self.layout());self.assertIn(new,panes);self.assertNotIn(old,panes)
@@ -695,7 +720,7 @@ class TaskTests(unittest.TestCase):
     def test_cleanup_refuses_the_wrong_terminal_dirty_work_and_env_values_never_leak(self):
         (self.repo/'.gitignore').write_text('.env\n');self.git('add','.gitignore');self.git('-c','commit.gpgsign=false','commit','-qm','ignore env')
         (self.repo/'.env').write_text('TOKEN=main-secret\n')
-        conf=self.home/'.config/leha-loop/fixture.env';conf.write_text(conf.read_text()+'COPY=(.env)\n')
+        conf=self.home/'.config/lexa-flow/fixture.env';conf.write_text(conf.read_text()+'COPY=(.env)\n')
         t=self.launch(self.add());wt=Path(t['worktree']);self.assertEqual((wt/'.env').read_text(),'TOKEN=main-secret\n')
         self.change(t);self.approve(t)
         r=self.run_cmd('cleanup-worker','feature','w-other');self.assertIn('refusing to kill the wrong terminal',r.stderr)
@@ -726,12 +751,12 @@ class TaskTests(unittest.TestCase):
         self.assertIn('unknown option',self.call('add','--branch','x','--bogus','y',ok=False).stderr)
     def test_role_overrides_are_used_and_unknown_variables_fail_loudly(self):
         roles=self.root/'roles';roles.mkdir();(roles/'worker.md').write_text('CUSTOM RULES for {{BRANCH}} on {{PROJ}}')
-        self.env['LEHA_LOOP_ROLES']=str(roles);self.launch(self.add());self.assertIn('CUSTOM RULES for feature on fixture',self.calls('run')[0][-1])
+        self.env['LEXA_FLOW_ROLES']=str(roles);self.launch(self.add());self.assertIn('CUSTOM RULES for feature on fixture',self.calls('run')[0][-1])
         (roles/'worker.md').write_text('rules with {{NO_SUCH_VAR}}')
         r=self.call('start',self.add('second','b.txt'),ok=False);self.assertIn('unknown template variables: NO_SUCH_VAR',r.stdout+r.stderr);self.assertEqual(len(self.calls('run')),1)
         self.assertIn('no role template',subprocess.run([BIN,'roles','nope'],env=self.env,text=True,capture_output=True).stderr)
     def test_config_refusals(self):
-        conf=self.home/'.config/leha-loop/fixture.env';base=conf.read_text()
+        conf=self.home/'.config/lexa-flow/fixture.env';base=conf.read_text()
         conf.write_text(base+'REPO_PATH=/some/other/repo\n');r=self.run_cmd('status');self.assertNotEqual(r.returncode,0);self.assertIn('belongs to /some/other/repo',r.stderr);self.assertIn('FB_PROJ',r.stderr)
         conf.write_text(base+'PROXY_PASSWORD=(hunter2-secret\nBASE=develop\n');r=self.run_cmd('status');self.assertNotEqual(r.returncode,0)
         self.assertIn('cannot read the project config',r.stderr);self.assertIn('line',r.stderr);self.assertIn('bash -n',r.stderr);self.assertNotIn('hunter2-secret',r.stdout+r.stderr)
@@ -748,7 +773,7 @@ class TaskTests(unittest.TestCase):
     def test_every_command_explains_itself(self):
         for cmd in ['task','feature','merge','review','verdict','watch','babysit','mkworker','cleanup-worker','review-ok','wait-review','send','status','team-up','team-down','hints','restart-dev','layout','playbook','install-skill','roles']:
             r=subprocess.run([BIN,cmd,'--help'],cwd=self.root,env=self.env,text=True,capture_output=True)
-            self.assertEqual(r.returncode,0,cmd);self.assertIn('leha-loop '+cmd,r.stdout)
+            self.assertEqual(r.returncode,0,cmd);self.assertIn('lf '+cmd,r.stdout)
         r=subprocess.run([BIN,'nonsense'],cwd=self.repo,env=self.env,text=True,capture_output=True);self.assertEqual(r.returncode,2);self.assertIn('unknown command',r.stderr)
 
 if __name__=='__main__':unittest.main()

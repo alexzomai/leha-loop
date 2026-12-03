@@ -556,7 +556,7 @@ impl<'a> Reg<'a> {
                 }
                 Self::event(task, "reported", json!({"report_state": state, "report": show(&report), "sha": head}));
                 let at = if head.is_empty() { String::new() } else { format!("@{head}") };
-                let message = format!("LEHA REPORT {id} {state} {}{at}{note}\nReport: {}\n{body}", text(task, "branch"), show(&report));
+                let message = format!("LEXA REPORT {id} {state} {}{at}{note}\nReport: {}\n{body}", text(task, "branch"), show(&report));
                 let owner = text(task, "owner");
                 data["outbox"][digest.as_str()] = json!({"task": id, "owner": owner, "delivery": "pending", "message": message});
                 self.save(&data)?;
@@ -607,7 +607,7 @@ impl<'a> Reg<'a> {
     fn matches<'t>(&self, terminals: &'t [Value], task: &Value) -> Vec<&'t Value> {
         terminals
             .iter()
-            .filter(|t| is_live(t) && ((truthy(&t["address"]) && t["address"] == task["terminal"]) || (label_of(t, "leha.task") == text(task, "id") && label_of(t, "leha.project") == self.ctx.proj)))
+            .filter(|t| is_live(t) && ((truthy(&t["address"]) && t["address"] == task["terminal"]) || (label_of(t, "lexa.task") == text(task, "id") && label_of(t, "lexa.project") == self.ctx.proj)))
             .collect()
     }
     pub fn recover(&self, apply: bool) -> Res<Value> {
@@ -802,7 +802,7 @@ impl<'a> Reg<'a> {
             }
         }
         let busy = terminals.iter().any(|t| {
-            is_live(t) && !is_shell(t) && (related.contains(&text(t, "address")) || (label_of(t, "leha.task") == id && label_of(t, "leha.project") == self.ctx.proj))
+            is_live(t) && !is_shell(t) && (related.contains(&text(t, "address")) || (label_of(t, "lexa.task") == id && label_of(t, "lexa.project") == self.ctx.proj))
         });
         if busy {
             bail!("task or reviewer is still live; cancellation never kills or abandons it automatically");
@@ -822,7 +822,7 @@ impl<'a> Reg<'a> {
         let task = data["tasks"][id.as_str()].clone();
         self.actor(&task, false)?;
         if !["todo", "queued"].contains(&st(&task)) {
-            bail!("{id} is {}: its worker already has the brief. Send the change with `leha-loop send {} <text>` instead", st(&task), text(&task, "worker"));
+            bail!("{id} is {}: its worker already has the brief. Send the change with `lf send {} <text>` instead", st(&task), text(&task, "worker"));
         }
         atomic_write(p(&text(&task, "brief")), body.as_bytes())?;
         Self::event(&mut data["tasks"][id.as_str()], "brief_changed", json!({}));
@@ -897,7 +897,7 @@ impl<'a> Reg<'a> {
         let data = self.read()?;
         let Ok(id) = self.find(&data, branch) else { return Ok(()) };
         if st(&data["tasks"][id.as_str()]) != "merged" {
-            bail!("accept the reviewed/merged task before cleanup: leha-loop task accept {id}");
+            bail!("accept the reviewed/merged task before cleanup: lf task accept {id}");
         }
         Ok(())
     }
@@ -967,12 +967,12 @@ impl Args {
     }
 }
 
-const USAGE: &str = "usage: leha-loop task add --branch B --name N --brief FILE --owns PATH... [--into FEATURE] [--depends-on ID...] [--owner T]
-       leha-loop task list | features | schedule | recover [--apply] | deliver [--retry-uncertain]
-       leha-loop task show|start|resume|accept|cancel <ID>
-       leha-loop task report <ID> --state <state> --file <report.md>
-       leha-loop task scope <ID> --owns PATH... | brief <ID> --file FILE
-       leha-loop task adopt <branch> --owns PATH... [--brief FILE]";
+const USAGE: &str = "usage: lf task add --branch B --name N --brief FILE --owns PATH... [--into FEATURE] [--depends-on ID...] [--owner T]
+       lf task list | features | schedule | recover [--apply] | deliver [--retry-uncertain]
+       lf task show|start|resume|accept|cancel <ID>
+       lf task report <ID> --state <state> --file <report.md>
+       lf task scope <ID> --owns PATH... | brief <ID> --file FILE
+       lf task adopt <branch> --owns PATH... [--brief FILE]";
 
 pub fn main(ctx: &Ctx, argv: &[String]) -> Res<i32> {
     let Some(cmd) = argv.first() else { bail!("{USAGE}") };

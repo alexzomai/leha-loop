@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/banner.png" alt="leha-loop" width="720">
+  <img src="assets/banner.png" alt="lexa-flow — role-based agentic engineering" width="100%">
 </p>
 
 <p align="center">
@@ -36,7 +36,7 @@
 
 ## למה
 
-סוכן אחד בעותק אחד של המאגר הוא צוואר בקבוק: הוא עובד על דבר אחד בכל פעם, סוקר את הקוד של עצמו ומחכה שתמזגו. leha-loop מחלק את העבודה לתפקידים, כמו בצוות אמיתי:
+סוכן אחד בעותק אחד של המאגר הוא צוואר בקבוק: הוא עובד על דבר אחד בכל פעם, סוקר את הקוד של עצמו ומחכה שתמזגו. lexa-flow מחלק את העבודה לתפקידים, כמו בצוות אמיתי:
 
 - **אתם** מדברים רק עם הבוס: מה לבנות, והאם התוצאה נכונה.
 - **הבוס** מתכנן, מחלק משימות ומאשר סקירות ומיזוגים. הוא לא כותב קוד מוצר.
@@ -49,15 +49,15 @@
 ## יכולות
 
 - **רישום משימות ותור עמידים.** מזהים קבועים, עותקי בריף, בעלות מפורשת על קבצים, תלויות ומגבלת מקביליות. משימות תלויות משתחררות רק אחרי שהעבודה שנסקרה באמת מוזגה והתקבלה על ידי הבוס. פקודת דיווח אחת שומרת את תוצאת העובד ומודיעה לבעלים הרשום; שחזור מתחיל בבדיקה בלבד ולעולם לא משכפל עובדים חיים. החוזה נמצא ב-[TASKS.md](TASKS.md).
-- **פרוסות קטנות במקום ענף אחד גדול.** פיצ'ר מקבל ענף אינטגרציה (`leha-loop feature add`) ונבנה בפרוסות קטנות (`leha-loop task add --into`), לכל אחת עובד, סקירה ומיזוג משלה. פרוסות בלתי תלויות רצות במקביל; הפיצ'ר מגיע ל-`BASE` פעם אחת, כשכל הפרוסות בפנים. עומק החיתוך נקבע לכל פרויקט (`SLICE_DEPTH`), וענף שחורג מ-`MAX_SLICE_LINES` מסומן לבוס.
-- **כל סוג פרויקט, עם רמזים לסוג שלכם.** הלולאה זהה לאפליקציית ווב, ל-CLI או ל-pipeline של נתונים. `PROJECT_KIND` מוסיף רמזים לסוג הזה: מה לבדוק בטלפון ובדסקטופ, איך לחתוך את העבודה, על מה הסוקר צריך להסתכל. אלה הצעות — הסוכנים מחליטים מה מתאים. הבוס יכול לא להסכים עם רמז, לומר לכם ולערוך עותק לפרויקט הזה (`leha-loop hints`).
-- **עובדים במקביל.** `leha-loop mkworker` יוצר worktree, מעתיק קבצים שב-gitignore (`node_modules`, `.env.local`), מריץ הכנה, מקצה פורט פנוי ופותח את העובד במרחב Herdr משלו.
+- **פרוסות קטנות במקום ענף אחד גדול.** פיצ'ר מקבל ענף אינטגרציה (`lf feature add`) ונבנה בפרוסות קטנות (`lf task add --into`), לכל אחת עובד, סקירה ומיזוג משלה. פרוסות בלתי תלויות רצות במקביל; הפיצ'ר מגיע ל-`BASE` פעם אחת, כשכל הפרוסות בפנים. עומק החיתוך נקבע לכל פרויקט (`SLICE_DEPTH`), וענף שחורג מ-`MAX_SLICE_LINES` מסומן לבוס.
+- **כל סוג פרויקט, עם רמזים לסוג שלכם.** הלולאה זהה לאפליקציית ווב, ל-CLI או ל-pipeline של נתונים. `PROJECT_KIND` מוסיף רמזים לסוג הזה: מה לבדוק בטלפון ובדסקטופ, איך לחתוך את העבודה, על מה הסוקר צריך להסתכל. אלה הצעות — הסוכנים מחליטים מה מתאים. הבוס יכול לא להסכים עם רמז, לומר לכם ולערוך עותק לפרויקט הזה (`lf hints`).
+- **עובדים במקביל.** `lf mkworker` יוצר worktree, מעתיק קבצים שב-gitignore (`node_modules`, `.env.local`), מריץ הכנה, מקצה פורט פנוי ופותח את העובד במרחב Herdr משלו.
 - **סקירה במודל אחר.** כל סקירה מקבלת סוקר Codex חדש בחלונית ליד העובד. העובד קורא את ההכרעה ומתקן את הממצאים בעצמו.
-- **הכרעה צמודה לקומיט.** `leha-loop verdict` מחזיר `APPROVED`, `STALE` (הבסיס שינה את אותם קבצים) או `NONE`, ו-`leha-loop merge` מסרב לכל דבר מלבד `APPROVED` עבור ה-HEAD הנוכחי.
+- **הכרעה צמודה לקומיט.** `lf verdict` מחזיר `APPROVED`, `STALE` (הבסיס שינה את אותם קבצים) או `NONE`, ו-`lf merge` מסרב לכל דבר מלבד `APPROVED` עבור ה-HEAD הנוכחי.
 - **לולאות סקירה תחומות.** אחרי `MAX_REVIEW_ROUNDS` סבבים הבוס עוצר ושואל אתכם. סקירה שהסתיימה בלי הכרעה (הסוקר קרס) אינה נספרת כסבב.
 - **השגחה שמתקנת את עצמה.** `babysit` מחכה לסוף התור של הסוכן, מחדש חיבורי API שנפלו, ממתין למגבלות שימוש ומזהה סוכנים שנתקעו על שאלה.
-- **ניקוי בטוח.** `leha-loop cleanup-worker` מריץ את כל הבדיקות לפני שהוא מוחק משהו, ומסרב לענפים שלא מוזגו ול-worktree עם שינויים שלא נשמרו.
-- **שורד הפעלות מחדש.** מצב הענפים (עובד, פורט, סוקר, ה-SHA שנסקר, סבב, שלב) נשמר ב-`state.json`; `leha-loop status` בונה מחדש את התמונה אחרי קריסה או דחיסת הקשר.
+- **ניקוי בטוח.** `lf cleanup-worker` מריץ את כל הבדיקות לפני שהוא מוחק משהו, ומסרב לענפים שלא מוזגו ול-worktree עם שינויים שלא נשמרו.
+- **שורד הפעלות מחדש.** מצב הענפים (עובד, פורט, סוקר, ה-SHA שנסקר, סבב, שלב) נשמר ב-`state.json`; `lf status` בונה מחדש את התמונה אחרי קריסה או דחיסת הקשר.
 - **עובד עם OpenSpec.** change אחד לכל עובד, ולפיצ'ר פרוס — change אחד עם סעיף ב-`tasks.md` לכל פרוסה. הסוקרים מריצים `openspec validate --strict`, ו-changes שמוזגו אך לא נכנסו לארכיון הופכים לרשימת ה"לבדוק" שלכם.
 - **המפתחות נשארים אצלכם.** push, ארכוב וכל פעולה הרסנית מתבצעים רק בפקודה מפורשת שלכם.
 
@@ -83,21 +83,21 @@
 </div>
 
 ```sh
-cargo install --git https://github.com/alexzomai/leha-loop   # the program, once per machine
-cd /path/to/big-project && leha-loop install-skill           # the boss role, in this project only
+cargo install --git https://github.com/alexzomai/lexa-flow   # the program `lf`, once per machine
+cd /path/to/big-project && lf install-skill           # the boss role, in this project only
 ```
 
 <div dir="rtl">
 
-התוכנה היא כל מה שהצוות מריץ. אחרי ההתקנה היא לא עושה דבר עד שקוראים לה, והיא נושאת את ההוראות בתוכה: `leha-loop playbook` מדפיס את מדריך הבוס בדיוק עבור הגרסה המותקנת.
+התוכנה היא כל מה שהצוות מריץ. אחרי ההתקנה היא לא עושה דבר עד שקוראים לה, והיא נושאת את ההוראות בתוכה: `lf playbook` מדפיס את מדריך הבוס בדיוק עבור הגרסה המותקנת.
 
-ה-skill קובע איפה הסוכן שלכם מציע את תפקיד בוס הפיצ'רים. אלה כמה שורות שאומרות לסוכן לקרוא את המדריך, ולכן הוא לא מתיישן. כברירת מחדל הוא מותקן בפרויקט הנוכחי (`.claude/skills/leha-loop/`, ש-git מתעלם ממנו מקומית), כך שאפשר לנהל פרויקט גדול דרך leha-loop ולהמשיך לעבוד על הקטנים כרגיל. `leha-loop install-skill --remove` מסיר אותו.
+ה-skill קובע איפה הסוכן שלכם מציע את תפקיד בוס הפיצ'רים. אלה כמה שורות שאומרות לסוכן לקרוא את המדריך, ולכן הוא לא מתיישן. כברירת מחדל הוא מותקן בפרויקט הנוכחי (`.claude/skills/lexa-flow/`, ש-git מתעלם ממנו מקומית), כך שאפשר לנהל פרויקט גדול דרך lexa-flow ולהמשיך לעבוד על הקטנים כרגיל. `lf install-skill --remove` מסיר אותו.
 
 | יעד | לאן | מי מקבל את התפקיד |
 | --- | --- | --- |
-| `install-skill` | `<project>/.claude/skills/leha-loop/` | Claude Code בפרויקט הזה בלבד |
-| `install-skill claude` | `~/.claude/skills/leha-loop/` | Claude Code בכל הפרויקטים |
-| `install-skill agents` | `~/.agents/skills/leha-loop/` | סוכנים שקוראים את התיקייה הזו, בכל הפרויקטים |
+| `install-skill` | `<project>/.claude/skills/lexa-flow/` | Claude Code בפרויקט הזה בלבד |
+| `install-skill claude` | `~/.claude/skills/lexa-flow/` | Claude Code בכל הפרויקטים |
+| `install-skill agents` | `~/.agents/skills/lexa-flow/` | סוכנים שקוראים את התיקייה הזו, בכל הפרויקטים |
 | `install-skill <dir>` | כל תיקיית skills | מי שקורא אותה |
 
 לעדכון, הריצו שוב `cargo install`; ה-skills נשארים כמו שהם.
@@ -110,7 +110,7 @@ cd /path/to/big-project && leha-loop install-skill           # the boss role, in
 | [`claude`](https://docs.anthropic.com/en/docs/claude-code) | בוס, עובדים, ממזג |
 | [`codex`](https://github.com/openai/codex) | סוקרים |
 | `git`, `bash` | worktrees; קובץ ההגדרות של הפרויקט הוא קובץ bash |
-| Rust (`cargo`) | בניית `leha-loop`, פעם אחת |
+| Rust (`cargo`) | בניית `lf`, פעם אחת |
 | `lsof` *(רשות)* | עצירת שרת הפיתוח של עובד בזמן ניקוי |
 | [`openspec`](https://github.com/Fission-AI/OpenSpec) *(רשות)* | מפרטים ורשימת ה"לבדוק" |
 
@@ -119,8 +119,8 @@ cd /path/to/big-project && leha-loop install-skill           # the boss role, in
 ## התחלה מהירה
 
 1. פתחו את תיקיית הפרויקט בסשן Claude Code בתוך אפליקציית Herdr.
-2. אמרו **"you are the feature boss"** או הריצו `/leha-loop`.
-3. הבוס מריץ `leha-loop status`, כותב את `~/.config/leha-loop/<project>.env` לפי התבנית [`config.example.env`](config.example.env) (ושואל רק מה שלא מצא במאגר), מציע להגדיר OpenSpec ומעלה את הממזג ואת שרת הפיתוח עם `leha-loop team-up`.
+2. אמרו **"you are the feature boss"** או הריצו `/lexa-flow`.
+3. הבוס מריץ `lf status`, כותב את `~/.config/lexa-flow/<project>.env` לפי התבנית [`config.example.env`](config.example.env) (ושואל רק מה שלא מצא במאגר), מציע להגדיר OpenSpec ומעלה את הממזג ואת שרת הפיתוח עם `lf team-up`.
 4. בקשו פיצ'ר:
 
    > הוסף ייצוא CSV לעמוד הדוחות.
@@ -129,7 +129,7 @@ cd /path/to/big-project && leha-loop install-skill           # the boss role, in
 
 ## הגדרות
 
-לכל פרויקט קובץ הגדרות אחד: `~/.config/leha-loop/<repo-folder>.env`. זהו קובץ bash שמורץ, ולכן הוא לעולם לא נקרא מתוך המאגר. המפתחות העיקריים:
+לכל פרויקט קובץ הגדרות אחד: `~/.config/lexa-flow/<repo-folder>.env`. זהו קובץ bash שמורץ, ולכן הוא לעולם לא נקרא מתוך המאגר. המפתחות העיקריים:
 
 | מפתח | דוגמה | משמעות |
 | --- | --- | --- |
@@ -146,48 +146,48 @@ cd /path/to/big-project && leha-loop install-skill           # the boss role, in
 | `PROJECT_KIND` | `(web backend)` | סוגי הפרויקט שהסוכנים מקבלים את הרמזים שלהם: `web`, `backend`, `mobile`, `cli`, `library`, `data`, `desktop`, `infra`, `extension`, או סוג משלכם. ריק: בלי רמזים |
 | `MAX_HINT_KB` | `4` | קובץ רמזים גדול מזה מקבל אזהרה |
 | `MAX_PARALLEL_WORKERS` | `3` | מספר המשימות הפתוחות בו-זמנית; גם התנגשות בבעלות על קבצים מעמידה משימות בתור |
-| `FB_TASK_HOME` | `~/.local/share/leha-loop/<project>` | הרישום, עותקי הבריפים, הדוחות ואישורי המסירה |
+| `FB_TASK_HOME` | `~/.local/share/lexa-flow/<project>` | הרישום, עותקי הבריפים, הדוחות ואישורי המסירה |
 | `DEV_CMD` / `DEV_PORT` / `DEV_URL` | `(npm run dev -- -p 3000)` | שרת הפיתוח הראשי |
 | `WORKER_PORTS` | `3100-3199` | טווח הפורטים של העובדים |
 | `COPY` / `WT_SETUP` | `(node_modules .env.local)` | איך מכינים worktree חדש |
 
-כל האפשרויות, כולל הגדרת פרוקסי, נמצאות ב-[`config.example.env`](config.example.env) (או `leha-loop playbook config`).
+כל האפשרויות, כולל הגדרת פרוקסי, נמצאות ב-[`config.example.env`](config.example.env) (או `lf playbook config`).
 
-כללים לכל הסוכנים של פרויקט אחד נכתבים ב-`~/.config/leha-loop/<project>.notes.md`. כללים לכל הפרויקטים הם תבניות התפקידים שב-[`roles/`](roles), המקומפלות לתוך התוכנה; עותק ב-`~/.config/leha-loop/roles/` עוקף תבנית.
+כללים לכל הסוכנים של פרויקט אחד נכתבים ב-`~/.config/lexa-flow/<project>.notes.md`. כללים לכל הפרויקטים הם תבניות התפקידים שב-[`roles/`](roles), המקומפלות לתוך התוכנה; עותק ב-`~/.config/lexa-flow/roles/` עוקף תבנית.
 
 ## פקודות
 
-תוכנה אחת, `leha-loop`, כתובה ב-Rust. היא מזהה את הפרויקט לפי תיקיית ה-git הנוכחית. `leha-loop help` מציג את הפקודות ו-`leha-loop <command> --help` מסביר פקודה אחת: ארגומנטים, מי מריץ אותה וקודי יציאה. סוכני הצוות קוראים את העזרה הזו בעצמם.
+תוכנה אחת, `lf`, כתובה ב-Rust (`lexa-flow` היא אותה פקודה בשמה המלא). היא מזהה את הפרויקט לפי תיקיית ה-git הנוכחית. `lf help` מציג את הפקודות ו-`lf <command> --help` מסביר פקודה אחת: ארגומנטים, מי מריץ אותה וקודי יציאה. סוכני הצוות קוראים את העזרה הזו בעצמם.
 
 | פקודה | מי מריץ | מה היא עושה |
 | --- | --- | --- |
-| `leha-loop status` | בוס | הגדרות, עומק החיתוך, טרמינלים, ענפים בעבודה, worktrees, ענפים שלא מוזגו, changes של OpenSpec |
-| `leha-loop team-up` | בוס | מעלה את הממזג ואת שרת הפיתוח; בטוח להרצה חוזרת |
-| `leha-loop task add/start/list/show/schedule` | בוס | תכנון משימות, בעלות, תלויות והפעלה |
-| `leha-loop task brief <ID> --file <brief>` | בוס | מחליף את הבריף של משימה שעוד לא התחילה |
-| `leha-loop feature add/list/check/merge/cleanup` | בוס | ענף האינטגרציה של פיצ'ר: יצירה, הצגת הפרוסות, מיזוג ל-`BASE`, הסרה |
-| `leha-loop task report <ID> --state <state> --file <report>` | עובד | שומר את התוצאה ומודיע למתאם, באופן אידמפוטנטי |
-| `leha-loop task accept <ID>` | בוס | מוודא שה-SHA שנסקר מוזג, מקבל את המשימה ומשחרר את התלויות בה |
-| `leha-loop task recover [--apply]` / `resume <ID>` | בוס | בדיקה ויישור של המטא-דאטה; חידוש מפורש של עובד שאבד, ב-worktree הקיים שלו |
-| `leha-loop mkworker <branch> <name> <task>` | בוס | הפעלה ישירה; הבעלות היא על כל המאגר |
-| `leha-loop babysit <name>` | בוס | מחכה לתור של סוכן, מתאושש מנפילות, מזהה חסימות |
-| `leha-loop send <name> <text>` | בוס | שולח הודעה לסוכן כך ש-babysit יחכה לתשובה |
-| `leha-loop review-ok <branch>` | בוס | מאשר סקירה של ה-HEAD הנוכחי בדיוק |
-| `leha-loop review` | עובד | מפעיל סוקר חדש לידו |
-| `leha-loop verdict <branch>` | בוס | `APPROVED` / `STALE` / `NONE` עבור ה-HEAD הנוכחי |
-| `leha-loop merge [--wait] <branch>` | בוס | מעביר ענף מאושר לממזג; עם `--wait` מסתיים ב-`MERGED` או `NOT MERGED` |
-| `leha-loop team-down` / `watch --stop` | בוס | עוצר את הממזג ואת שרת הפיתוח / את כלב השמירה כשהעבודה הסתיימה |
-| `leha-loop restart-dev` | בוס | מפעיל מחדש את שרת הפיתוח במקומו |
-| `leha-loop cleanup-worker <branch> <name>` | בוס | מסיר עובד, סוקר, מרחב, worktree וענף |
-| `leha-loop hints [show\|copy\|diff\|reset]` | בוס | רמזים לפי סוג פרויקט, והעותקים הערוכים של הפרויקט הזה |
-| `leha-loop playbook [boss\|tasks\|config]` | כל אחד | מדפיס את מדריך הבוס, את חוזה המשימות או את תבנית ההגדרות |
-| `leha-loop install-skill [--remove] [target]` | אתם | מתקין או מסיר את ה-skill המצביע |
-| `leha-loop layout` | הכלי עצמו | קורא ועורך את פריסת Herdr, עם גיבויים |
+| `lf status` | בוס | הגדרות, עומק החיתוך, טרמינלים, ענפים בעבודה, worktrees, ענפים שלא מוזגו, changes של OpenSpec |
+| `lf team-up` | בוס | מעלה את הממזג ואת שרת הפיתוח; בטוח להרצה חוזרת |
+| `lf task add/start/list/show/schedule` | בוס | תכנון משימות, בעלות, תלויות והפעלה |
+| `lf task brief <ID> --file <brief>` | בוס | מחליף את הבריף של משימה שעוד לא התחילה |
+| `lf feature add/list/check/merge/cleanup` | בוס | ענף האינטגרציה של פיצ'ר: יצירה, הצגת הפרוסות, מיזוג ל-`BASE`, הסרה |
+| `lf task report <ID> --state <state> --file <report>` | עובד | שומר את התוצאה ומודיע למתאם, באופן אידמפוטנטי |
+| `lf task accept <ID>` | בוס | מוודא שה-SHA שנסקר מוזג, מקבל את המשימה ומשחרר את התלויות בה |
+| `lf task recover [--apply]` / `resume <ID>` | בוס | בדיקה ויישור של המטא-דאטה; חידוש מפורש של עובד שאבד, ב-worktree הקיים שלו |
+| `lf mkworker <branch> <name> <task>` | בוס | הפעלה ישירה; הבעלות היא על כל המאגר |
+| `lf babysit <name>` | בוס | מחכה לתור של סוכן, מתאושש מנפילות, מזהה חסימות |
+| `lf send <name> <text>` | בוס | שולח הודעה לסוכן כך ש-babysit יחכה לתשובה |
+| `lf review-ok <branch>` | בוס | מאשר סקירה של ה-HEAD הנוכחי בדיוק |
+| `lf review` | עובד | מפעיל סוקר חדש לידו |
+| `lf verdict <branch>` | בוס | `APPROVED` / `STALE` / `NONE` עבור ה-HEAD הנוכחי |
+| `lf merge [--wait] <branch>` | בוס | מעביר ענף מאושר לממזג; עם `--wait` מסתיים ב-`MERGED` או `NOT MERGED` |
+| `lf team-down` / `watch --stop` | בוס | עוצר את הממזג ואת שרת הפיתוח / את כלב השמירה כשהעבודה הסתיימה |
+| `lf restart-dev` | בוס | מפעיל מחדש את שרת הפיתוח במקומו |
+| `lf cleanup-worker <branch> <name>` | בוס | מסיר עובד, סוקר, מרחב, worktree וענף |
+| `lf hints [show\|copy\|diff\|reset]` | בוס | רמזים לפי סוג פרויקט, והעותקים הערוכים של הפרויקט הזה |
+| `lf playbook [boss\|tasks\|config]` | כל אחד | מדפיס את מדריך הבוס, את חוזה המשימות או את תבנית ההגדרות |
+| `lf install-skill [--remove] [target]` | אתם | מתקין או מסיר את ה-skill המצביע |
+| `lf layout` | הכלי עצמו | קורא ועורך את פריסת Herdr, עם גיבויים |
 
 ## גבולות לסוכנים
 
 - הבוס לא כותב קוד מוצר, לא מחליף ענף בעותק הראשי ולא ממזג.
-- סוכנים לא מפעילים סוכנים אחרים; היוצא מן הכלל הוא עובד שמפעיל את הסוקר שלו אחרי `leha-loop review-ok`.
+- סוכנים לא מפעילים סוכנים אחרים; היוצא מן הכלל הוא עובד שמפעיל את הסוקר שלו אחרי `lf review-ok`.
 - סודות (`.env*`, מפתחות) לעולם לא מודפסים, לא נכנסים לקומיט ולא מצוטטים.
 - לא נוגעים בטרמינלים, בתהליכים, בפורטים ובמרחבים של אחרים.
 - push, ארכוב ב-OpenSpec, מחיקת נתונים ונגיעה במערכות חיצוניות דורשים פקודה מפורשת שלכם.
@@ -213,9 +213,9 @@ cd /path/to/big-project && leha-loop install-skill           # the boss role, in
 </details>
 
 <details>
-<summary><b>אפשר להפעיל את leha-loop רק בפרויקט אחד?</b></summary>
+<summary><b>אפשר להפעיל את lexa-flow רק בפרויקט אחד?</b></summary>
 
-כן, זו ברירת המחדל: `leha-loop install-skill` בתיקיית הפרויקט מתקין את ה-skill רק שם. בשאר הפרויקטים הסוכן עובד כרגיל.
+כן, זו ברירת המחדל: `lf install-skill` בתיקיית הפרויקט מתקין את ה-skill רק שם. בשאר הפרויקטים הסוכן עובד כרגיל.
 </details>
 
 <details>
@@ -227,7 +227,7 @@ cd /path/to/big-project && leha-loop install-skill           # the boss role, in
 <details>
 <summary><b>מה קורה אם הסשן קורס או שההקשר נדחס?</b></summary>
 
-שום דבר לא הולך לאיבוד. הריצו `leha-loop status`: שלבי הענפים, הפורטים, הסוקרים וה-SHA שנסקרו נמצאים ב-`~/.cache/leha-loop/<project>/state.json`. ממזג או שרת פיתוח שקרסו יוקמו מחדש על ידי `leha-loop team-up` במקומם הקודם בפריסה.
+שום דבר לא הולך לאיבוד. הריצו `lf status`: שלבי הענפים, הפורטים, הסוקרים וה-SHA שנסקרו נמצאים ב-`~/.cache/lexa-flow/<project>/state.json`. ממזג או שרת פיתוח שקרסו יוקמו מחדש על ידי `lf team-up` במקומם הקודם בפריסה.
 </details>
 
 <details>
@@ -247,21 +247,21 @@ cd /path/to/big-project && leha-loop install-skill           # the boss role, in
 </div>
 
 ```text
-leha-loop/
+lexa-flow/
 ├── SKILL.md              # the pointer skill that `install-skill` gives an agent
 ├── TASKS.md              # the durable task and feature contract
 ├── AGENTS.md             # for agents changing this repository: build, tests, code map
 ├── config.example.env    # per-project config template
 ├── roles/                # the boss's playbook and the other roles, compiled into the binary
 ├── hints/                # hints by kind of project (web, cli, …), compiled into the binary
-├── src/                  # the `leha-loop` CLI (Rust)
+├── src/                  # the `lf` CLI (Rust)
 ├── tests/test_cli.py     # end-to-end tests of the built binary against a fake hc
 └── tests/docker/         # the sandbox for trying it with real agents
 ```
 
 <div dir="rtl">
 
-קובצי העבודה (`state.json`, דוחות סקירה, לוגים של הכנה, גיבויי פריסה) נשמרים ב-`~/.cache/leha-loop/<project>/`, ורישום המשימות ב-`~/.local/share/leha-loop/<project>/`.
+קובצי העבודה (`state.json`, דוחות סקירה, לוגים של הכנה, גיבויי פריסה) נשמרים ב-`~/.cache/lexa-flow/<project>/`, ורישום המשימות ב-`~/.local/share/lexa-flow/<project>/`.
 
 ## רישיון
 

@@ -1,5 +1,5 @@
 //! Project discovery and config. The config stays a bash file in the user's own folder
-//! (`~/.config/leha-loop/<project>.env`), so existing projects keep working unchanged.
+//! (`~/.config/lexa-flow/<project>.env`), so existing projects keep working unchanged.
 use crate::bail;
 use crate::util::*;
 use std::collections::HashMap;
@@ -82,10 +82,10 @@ pub fn load() -> Res<Ctx> {
     let proj = env("FB_PROJ").unwrap_or_else(|| repo.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
     // The config is bash and gets executed, so it is read only from the user's own folder,
     // never from the repository (a cloned repo must not be able to run code through it).
-    let conf = home().join(".config/leha-loop").join(format!("{proj}.env"));
+    let conf = home().join(".config/lexa-flow").join(format!("{proj}.env"));
     let conf = conf.is_file().then_some(conf);
     let arg = conf.as_ref().map(|c| show(c)).unwrap_or_default();
-    let o = run(&["bash", "-c", DUMP, "leha-loop-config", &arg])?;
+    let o = run(&["bash", "-c", DUMP, "lexa-flow-config", &arg])?;
     if !o.ok() {
         // Bash quotes the offending line in its message, and a config line may hold a secret: only the line number is shown.
         let line = regex::Regex::new(r"line (\d+):").unwrap().captures(&o.err).map(|c| format!(" at line {}", &c[1])).unwrap_or_default();
@@ -124,10 +124,10 @@ pub fn load() -> Res<Ctx> {
     let Some((_, depth_lines, _)) = DEPTHS.iter().find(|(name, _, _)| *name == slice_depth) else {
         bail!("SLICE_DEPTH must be one of off, coarse, normal, fine (not {slice_depth})");
     };
-    let cfg = home().join(".config/leha-loop");
-    let state = home().join(".cache/leha-loop").join(&proj);
+    let cfg = home().join(".config/lexa-flow");
+    let state = home().join(".cache/lexa-flow").join(&proj);
     let reviews = PathBuf::from(get("REVIEWS", &show(&state.join("reviews"))));
-    let task_home = PathBuf::from(get("FB_TASK_HOME", &show(&home().join(".local/share/leha-loop").join(&proj))));
+    let task_home = PathBuf::from(get("FB_TASK_HOME", &show(&home().join(".local/share/lexa-flow").join(&proj))));
     let prefix = set("PREFIX").unwrap_or_else(|| format!("{proj}-")); // an explicitly empty prefix is kept
     let mut worker_cmd = arr("WORKER_CMD");
     if worker_cmd.is_empty() {
@@ -167,7 +167,7 @@ pub fn load() -> Res<Ctx> {
         kinds,
         hints_home: cfg.join("hints"),
         max_hint_kb: num("MAX_HINT_KB", 4)?,
-        exe: std::env::current_exe().map(|p| show(&p)).unwrap_or_else(|_| "leha-loop".into()),
+        exe: std::env::current_exe().map(|p| show(&p)).unwrap_or_else(|_| "lf".into()),
         notes_file: PathBuf::from(get("NOTES_FILE", &show(&cfg.join(format!("{proj}.notes.md"))))),
         base: get("BASE", "main"),
         dev_name: get("DEV_NAME", &format!("{prefix}dev")),

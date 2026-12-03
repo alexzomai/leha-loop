@@ -1,7 +1,7 @@
 //! Role templates: `{{VAR}}` placeholders, `{{NOTES}}` for the project notes, `{{HINTS}}` for the hints
 //! of the project's kind (worker and reviewer only; see hints.rs).
-//! The built-in texts are compiled in; a file with the same name in `$LEHA_LOOP_ROLES` or
-//! `~/.config/leha-loop/roles/` replaces one for every project.
+//! The built-in texts are compiled in; a file with the same name in `$LEXA_FLOW_ROLES` or
+//! `~/.config/lexa-flow/roles/` replaces one for every project.
 use crate::bail;
 use crate::config::Ctx;
 use crate::util::*;
@@ -22,17 +22,17 @@ const CONFIG: &str = include_str!("../config.example.env");
 /// What an agent's skill folder gets: a pointer to the playbook, never the playbook itself.
 const SKILL: &str = include_str!("../SKILL.md");
 
-/// `leha-loop playbook [boss|tasks|config]`
+/// `lf playbook [boss|tasks|config]`
 pub fn playbook(part: Option<&str>) -> Res<String> {
     match part.unwrap_or("boss") {
         "boss" => template("boss.md"),
         "tasks" => Ok(TASKS.to_string()),
         "config" => Ok(CONFIG.to_string()),
-        other => Err(fail(format!("no playbook part {other}; use: leha-loop playbook [boss|tasks|config]"))),
+        other => Err(fail(format!("no playbook part {other}; use: lf playbook [boss|tasks|config]"))),
     }
 }
 
-/// `leha-loop install-skill [--force] [--remove] [project|claude|agents|DIR]`
+/// `lf install-skill [--force] [--remove] [project|claude|agents|DIR]`
 /// The program is machine-wide and does nothing until it is called; the skill decides where an agent
 /// offers the boss role. By default that is one project only.
 pub fn install_skill(args: &[String]) -> Res<String> {
@@ -46,20 +46,20 @@ pub fn install_skill(args: &[String]) -> Res<String> {
                 bail!("not in a git repository: run it in the project that should get the feature boss, or name a target (claude: every project of this user, agents, or a directory)")
             };
             repo = Some(std::path::PathBuf::from(top));
-            repo.as_ref().unwrap().join(".claude/skills/leha-loop")
+            repo.as_ref().unwrap().join(".claude/skills/lexa-flow")
         }
-        "claude" => home().join(".claude/skills/leha-loop"),
-        "agents" => home().join(".agents/skills/leha-loop"),
+        "claude" => home().join(".claude/skills/lexa-flow"),
+        "agents" => home().join(".agents/skills/lexa-flow"),
         dir => std::path::PathBuf::from(dir),
     };
     let file = dir.join("SKILL.md");
     let old = std::fs::read_to_string(&file).ok();
-    if old.as_ref().is_some_and(|o| !o.contains("name: leha-loop")) && !force {
-        bail!("{} exists and is not a leha-loop skill; name another directory, or pass --force", file.display());
+    if old.as_ref().is_some_and(|o| !o.contains("name: lexa-flow")) && !force {
+        bail!("{} exists and is not a lexa-flow skill; name another directory, or pass --force", file.display());
     }
     if remove {
         if old.is_none() {
-            return Ok(format!("no leha-loop skill in {}", dir.display()));
+            return Ok(format!("no lexa-flow skill in {}", dir.display()));
         }
         std::fs::remove_file(&file)?;
         let _ = std::fs::remove_dir(&dir); // only if nothing else is left in it
@@ -75,14 +75,14 @@ pub fn install_skill(args: &[String]) -> Res<String> {
         if let Ok(common) = git(&repo, &["rev-parse", "--git-common-dir"]) {
             let exclude = repo.join(common).join("info/exclude");
             let current = std::fs::read_to_string(&exclude).unwrap_or_default();
-            let line = "/.claude/skills/leha-loop/";
+            let line = "/.claude/skills/lexa-flow/";
             if !current.lines().any(|l| l.trim() == line) {
                 let _ = std::fs::create_dir_all(exclude.parent().unwrap());
                 let sep = if current.is_empty() || current.ends_with('\n') { "" } else { "\n" };
                 let _ = std::fs::write(&exclude, format!("{current}{sep}{line}\n"));
             }
         }
-        note += &format!("\nThe feature boss role is now offered in {} only; other projects are not affected. It is ignored by git locally (.git/info/exclude), so it is not committed and workers' worktrees do not get it.\nUndo: leha-loop install-skill --remove", repo.display());
+        note += &format!("\nThe feature boss role is now offered in {} only; other projects are not affected. It is ignored by git locally (.git/info/exclude), so it is not committed and workers' worktrees do not get it.\nUndo: lf install-skill --remove", repo.display());
     } else {
         note += ": every agent that loads skills from there can take the feature boss role";
     }
@@ -93,7 +93,7 @@ pub fn install_skill(args: &[String]) -> Res<String> {
 }
 
 fn template(name: &str) -> Res<String> {
-    let dirs = [env("LEHA_LOOP_ROLES").map(std::path::PathBuf::from), Some(home().join(".config/leha-loop/roles"))];
+    let dirs = [env("LEXA_FLOW_ROLES").map(std::path::PathBuf::from), Some(home().join(".config/lexa-flow/roles"))];
     for dir in dirs.into_iter().flatten() {
         if let Ok(t) = std::fs::read_to_string(dir.join(name)) {
             return Ok(t);

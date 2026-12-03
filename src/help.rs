@@ -3,41 +3,42 @@
 
 pub fn of(cmd: &str) -> Option<&'static str> {
     Some(match cmd {
-        "status" => "leha-loop status
+        "status" => "lf status
 Boss. Read-only summary: config, which program plays each role (`Agents:`), the kind of project and its
 hints (`Kind:`), the project's slicing depth, project terminals, branches in work with their verdicts, durable tasks,
 features and slices, worktrees, branches not merged into BASE, OpenSpec changes, unpushed commits.
 Use it after a restart or context compaction instead of relying on memory.",
-        "team-up" => "leha-loop team-up
+        "team-up" => "lf team-up
 Boss. Starts the merger (MERGE_TAB tab) and the dev server (DEV_TAB tab) in the Boss's app space.
 Live terminals are left alone, so it is safe to rerun; a recreated one takes the old one's place.",
-        "team-down" => "leha-loop team-down [--force]
+        "team-down" => "lf team-down [--force]
 Boss, when the work is finished and the terminals should go. Stops and removes the merger and the dev
 server; `team-up` starts them again. Refuses while the merger is working, unless --force.
-Workers are not touched (cleanup-worker); the watchdog is stopped with `leha-loop watch --stop`.",
-        "restart-dev" => "leha-loop restart-dev
+Workers are not touched (cleanup-worker); the watchdog is stopped with `lf watch --stop`.",
+        "restart-dev" => "lf restart-dev
 Boss. Restarts the DEV_CMD dev server in the same place in the layout (after a merge into BASE).",
-        "watch" => "leha-loop watch [minutes]
-leha-loop watch --once
-leha-loop watch --stop      stops this project's running watchdog (it ends with exit 0)
+        "watch" => "lf watch [minutes]
+lf watch --once
+lf watch --stop      stops this project's running watchdog (it ends with exit 0)
 Boss. Watchdog. Run it in the background; it checks the project every N minutes (10) and exits 0 with a
 report only when it finds a problem it has not reported yet. Handle it, then start watch again.
 --once prints every current problem now (\"all fine\" if none).
 Problems: an agent gone, blocked or in error; a verdict the worker has not picked up; a worker idle
 10+ minutes; a merge that did not finish; an agent \"working\" with an unchanged screen for 3 checks.",
-        "babysit" => "leha-loop babysit <terminal> [lines]
+        "babysit" => "lf babysit <terminal> [lines]
 Boss. Waits until the agent's turn ends, then prints the tail of its screen (40 lines by default).
 Resumes the agent after a dropped API connection and waits out usage limits.
 Exit codes: 0 the turn ended; 2 the agent is BLOCKED on a permission or question (read the screen,
 approve only what is clearly inside the task, otherwise ask the user); 1 gave up (gone, too many retries).",
-        "send" => "leha-loop send <terminal> <text>
+        "send" => "lf send [--babysit] <terminal> <text>
 Boss. Sends a message to an agent and records it so `babysit` waits for the reply turn.
+--babysit then waits for that turn itself (babysit's exit codes 0/1/2); run it in the background.
 Refuses when the terminal is not live or is working right now.",
-        "feature" => "leha-loop feature add <feature>
-leha-loop feature list
-leha-loop feature check <feature>
-leha-loop feature merge [--wait] <feature>
-leha-loop feature cleanup [--abandon] <feature>
+        "feature" => "lf feature add <feature>
+lf feature list
+lf feature check <feature>
+lf feature merge [--wait] <feature>
+lf feature cleanup [--abandon] <feature>
 Boss. A feature too big for one review is built as small slices on an integration branch.
   add      branch <feature> from BASE in its own worktree (COPY and WT_SETUP applied). No agent works there:
            slices (`task add --into <feature>`) fork from it and the merger merges them back into it.
@@ -50,16 +51,18 @@ Boss. A feature too big for one review is built as small slices on an integratio
            `MERGED: …` (exit 0) or `NOT MERGED — <reason>` (exit 1).
   cleanup  removes the integration worktree and branch. Needs the feature merged into BASE and its slices
            cleaned up; --abandon drops an unmerged feature and is only for when the user agreed.",
-        "task" => "leha-loop task add --branch B --name TERMINAL --brief FILE --owns PATH... [--into FEATURE] [--depends-on ID...] [--owner T]
-leha-loop task start <ID> | schedule | list | show <ID> | features
-leha-loop task report <ID> --state <state> --file <report.md>
-leha-loop task accept <ID>
-leha-loop task recover [--apply] | resume <ID> | adopt <branch> --owns PATH... [--brief FILE]
-leha-loop task scope <ID> --owns PATH... | brief <ID> --file FILE | cancel <ID> | deliver [--retry-uncertain]
+        "task" => "lf task add --branch B --name TERMINAL --brief FILE --owns PATH... [--into FEATURE] [--depends-on ID...] [--owner T]
+lf task start <ID> | schedule | list | show <ID> | features
+lf task report <ID> --state <state> --file <report.md>
+lf task accept <ID>
+lf task recover [--apply] | resume <ID> | adopt <branch> --owns PATH... [--brief FILE]
+lf task scope <ID> --owns PATH... | brief <ID> --file FILE | cancel <ID> | deliver [--retry-uncertain]
 Durable task registry. Output is JSON. <ID> is T0001…, or a branch name (its newest task).
   add       Boss. Records a task; nothing starts. --owns are literal repo-relative paths (`.` = whole repo).
             --into makes it a slice of an open feature: forked from and merged into that branch.
-  start     Boss. Prints a JSON list of every task this call changed (the others print one object).
+  start     Boss. Prints a JSON list, one entry per task this call dispatched or left queued (with the
+            reason); the other subcommands print one object, `list` a list of short entries without
+            history, `show` the whole task.
             Queues the task and dispatches what can run: dependencies accepted, a free slot
             (MAX_PARALLEL_WORKERS), no ownership overlap with an active task. `schedule` dispatches the queue.
   report    Worker, from its own terminal. States: progress, ready_for_review, question, blocked, failed,
@@ -71,21 +74,25 @@ Durable task registry. Output is JSON. <ID> is T0001…, or a branch name (its n
   resume    Boss. A new worker in a lost task's existing checkout; never when a worker is still live.
   adopt     Boss. Registers a worker started before durable tasks, without touching it.
   brief     Boss. Replaces the brief of a task that has not started (todo or queued). A started worker
-            already has its brief: send it the change with `leha-loop send`.
+            already has its brief: send it the change with `lf send`.
   cancel    Boss. Metadata only; refuses while the worker or its reviewer is live.
 See TASKS.md for the full contract.",
-        "mkworker" => "leha-loop mkworker <branch> <terminal-name> <task-file>
+        "mkworker" => "lf mkworker <branch> <terminal-name> <task-file>
 Boss. Direct launch of one worker: worktree from BASE, COPY, WT_SETUP, a free port, the worker in its own
 app space as a native child of the Boss. Registers a task owning the whole repository; if a slot or
 ownership is taken, the task is queued instead and the command fails with its ID.
 Prefer `task add` + `task start`: explicit ownership, dependencies and slices.",
-        "review-ok" => "leha-loop review-ok [--force] <branch> [note for the worker]
+        "review-ok" => "lf review-ok [--force] [--babysit] <branch> [note]
 Boss. Allows one review of the branch's current HEAD and tells the worker to start it. If the worker
 is still finishing its turn, waits for it (up to 2 minutes).
 A review that ended without a verdict (the reviewer crashed or could not start) is not a round: its
 retry keeps the round number.
+The note goes to the worker and into the prompt of this and every later reviewer of the branch: use it
+to pin how the task is to be read (\"an empty description is allowed\").
+--babysit then waits for the worker's review turn like `lf babysit <worker>` (exit codes 0/1/2):
+run it in the background instead of a separate babysit.
 Exit code 3: this would exceed MAX_REVIEW_ROUNDS. Tell the user what keeps failing; --force only after they agree.",
-        "review" => "leha-loop review [branch]
+        "review" => "lf review [branch]
 Worker, in its own worktree (the branch defaults to the worktree's). Starts a new reviewer in a pane
 to the right, as a native child of the worker, replacing the previous reviewer of the branch.
 Only for the exact HEAD the Boss allowed with review-ok, and once per allowance.
@@ -95,75 +102,76 @@ The reviewer is REVIEWER_CMD, any agent program. What the tool appends depends o
   claude  [--model <model>] <prompt> --add-dir <reviews>
   other   <prompt>
 A command that contains {prompt} gets nothing appended; {model} and {reviews} are filled in too.
-Report: <reviews>/review-<branch>.md. Next: `leha-loop wait-review` in the background.",
-        "wait-review" => "leha-loop wait-review [branch]
+Report: <reviews>/review-<branch>.md. Next: `lf wait-review` in the background.",
+        "wait-review" => "lf wait-review [branch]
 Worker, in the background after `review`. Waits for the report's verdict line for the reviewed HEAD
 (not for the reviewer's status), up to 90 minutes.
 Exit codes: 0 verdict written (prints it and the report path); 2 the reviewer is blocked (prints its
 screen); 1 the reviewer died, stopped without a verdict, or timed out. On 1 or 2 report to the Boss.",
-        "verdict" => "leha-loop verdict <branch>
+        "verdict" => "lf verdict <branch>
 Anyone. May this branch be merged right now? Prints one line. The base is the branch's own target:
 BASE, or its feature branch for a slice.
 Exit codes: 0 APPROVED for the current HEAD; 3 STALE (the base changed the same files since the branch
 forked: the worker merges the base in, then a new review); 4 CHANGES requested; 5 NONE (no report for
 the current HEAD); 1 no such branch.",
-        "merge" => "leha-loop merge [--wait] <branch>
+        "merge" => "lf merge [--wait] <branch>
 Boss. Hands an approved branch to the merger with a fresh merger context. Refuses unless `verdict` is
 APPROVED for the current HEAD and the merger is live and idle. A slice is merged into its feature branch
 in that feature's integration worktree.
 --wait (run it in the background) waits until the merger has finished, its checks after the merge
 included, and then lets git decide: `MERGED: …` (exit 0, with the merger's own line and its checks) or
 `NOT MERGED — <reason>` (exit 1). Without it, watch the
-merger with `leha-loop babysit <merger>`. After MERGED: `task accept`, then `cleanup-worker`.
-`leha-loop feature merge --wait <feature>` works the same way.",
-        "cleanup-worker" => "leha-loop cleanup-worker [--abandon] <branch> <terminal-name>
+merger with `lf babysit <merger>`. After MERGED: `task accept`, then `cleanup-worker`.
+`lf feature merge --wait <feature>` works the same way.",
+        "cleanup-worker" => "lf cleanup-worker [--abandon] <branch> <terminal-name>
 Boss. Removes a worker: its dev server, terminal, reviewer, app space, worktree and branch. Every check
 runs before anything is deleted: merged into its base, clean worktree, task accepted, no new variables in
 its .env files. --abandon throws unmerged work away and is only for when the user agreed.",
-        "layout" => "leha-loop layout show
-leha-loop layout find-tab SPACE NAME | add-tab SPACE NAME SPEC | add-space FOLDER TAB SPEC
-leha-loop layout rm-folder PATH | swap OLD NEW | add-right OLD NEW
+        "layout" => "lf layout show
+lf layout find-tab SPACE NAME | add-tab SPACE NAME SPEC | add-space FOLDER TAB SPEC
+lf layout rm-folder PATH | swap OLD NEW | add-right OLD NEW
 Reads and edits the Herdr app layout document, backing it up before every write (last 20 kept).
 SPEC: terminals in a row separated by commas, rows by '/', e.g. \"t33,t32/t10\". The other commands
 call this themselves; use it directly only to repair a layout.",
-        "playbook" => "leha-loop playbook [boss|tasks|config]
+        "playbook" => "lf playbook [boss|tasks|config]
 Anyone. Prints instructions that ship with this build, so they always match its commands:
   boss    (default) the feature boss's playbook: how to raise the team, slice a feature, run the cycle
   tasks   the durable task and feature contract
-  config  the per-project config template for ~/.config/leha-loop/<repo-folder>.env
+  config  the per-project config template for ~/.config/lexa-flow/<repo-folder>.env
 The boss playbook is long: redirect it to a file and read the whole file.",
-        "install-skill" => "leha-loop install-skill [--force] [--remove] [project|claude|agents|DIR]
+        "install-skill" => "lf install-skill [--force] [--remove] [project|claude|agents|DIR]
 User or setup. The program is installed once per machine and does nothing until it is called.
 The skill decides where an agent offers the feature boss role. It is a short SKILL.md that tells
-the agent to run `leha-loop playbook`:
-  project  (default) <this repository>/.claude/skills/leha-loop/: this project only. Ignored by git
+the agent to run `lf playbook`:
+  project  (default) <this repository>/.claude/skills/lexa-flow/: this project only. Ignored by git
            locally, so it is not committed and workers' worktrees do not get it.
-  claude   ~/.claude/skills/leha-loop/: every project of this user
-  agents   ~/.agents/skills/leha-loop/: the same for agents that read that folder
-  DIR      any other skills directory, e.g. <repository>/.agents/skills/leha-loop
---remove takes the skill away again. Replaces an older leha-loop skill; refuses a foreign SKILL.md
+  claude   ~/.claude/skills/lexa-flow/: every project of this user
+  agents   ~/.agents/skills/lexa-flow/: the same for agents that read that folder
+  DIR      any other skills directory, e.g. <repository>/.agents/skills/lexa-flow
+--remove takes the skill away again. Replaces an older lexa-flow skill; refuses a foreign SKILL.md
 unless --force. Safe to rerun.",
-        "hints" => "leha-loop hints [list]
-leha-loop hints show [kind...]
-leha-loop hints copy <kind>
-leha-loop hints diff <kind>
-leha-loop hints reset <kind>
+        "hints" => "lf hints [list]
+lf hints show [kind...]
+lf hints copy <kind>
+lf hints diff <kind>
+lf hints reset <kind>
 Boss. Hints by kind of project: suggestions about building, checking and reviewing a web app, a CLI,
 a library and so on. They never make a command refuse. PROJECT_KIND in the config names the project's
 kinds; a worker and a reviewer then get their own part at the end of their rules.
   list   the project's kinds with size and source, a warning for a file over MAX_HINT_KB, the other kinds
   show   the full text for the project's kinds, or for the kinds named
-  copy   writes an editable copy for this project only: ~/.config/leha-loop/hints/<project>/<kind>.md
+  copy   writes an editable copy for this project only: ~/.config/lexa-flow/hints/<project>/<kind>.md
+         stdout is that path alone (also when the copy already exists); the explanation goes to stderr
   diff   what the project's copy changes
   reset  removes the project's copy
-A kind's text is the project's copy, else ~/.config/leha-loop/hints/<kind>.md (your own, for every
+A kind's text is the project's copy, else ~/.config/lexa-flow/hints/<kind>.md (your own, for every
 project; also how a new kind is added), else the text built into the program.
 A file with `## Boss`, `## Worker`, `## Reviewer` sections gives each role its section; without them
 the whole file goes to everyone.",
-        "roles" => "leha-loop roles [name]
-Lists the built-in role templates, or prints one (`leha-loop roles worker` or `worker.md`). To change a role for every project, save an edited
-copy under the same name in ~/.config/leha-loop/roles/ (or $LEHA_LOOP_ROLES). For one project, use
-its ~/.config/leha-loop/<project>.notes.md instead.",
+        "roles" => "lf roles [name]
+Lists the built-in role templates, or prints one (`lf roles worker` or `worker.md`). To change a role for every project, save an edited
+copy under the same name in ~/.config/lexa-flow/roles/ (or $LEXA_FLOW_ROLES). For one project, use
+its ~/.config/lexa-flow/<project>.notes.md instead.",
         _ => return None,
     })
 }

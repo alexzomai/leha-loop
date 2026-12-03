@@ -1,5 +1,5 @@
-# A disposable Ubuntu machine for trying leha-loop with real agents, away from the user's own Herdr team.
-# leha-loop is built here with `cargo install`, the way a new machine gets it. The agent programs
+# A disposable Ubuntu machine for trying lexa-flow with real agents, away from the user's own Herdr team.
+# lexa-flow is built here with `cargo install`, the way a new machine gets it. The agent programs
 # (hc, claude, codex) are mounted from the host by run.sh.
 FROM ubuntu:24.04
 ENV DEBIAN_FRONTEND=noninteractive

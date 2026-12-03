@@ -12,7 +12,7 @@ fn die(code: i32, msg: String) -> Fail {
     Fail { code, msg }
 }
 fn arg<'a>(a: &'a [String], i: usize, usage: &str) -> Res<&'a str> {
-    a.get(i).map(|s| s.as_str()).filter(|s| !s.is_empty()).ok_or_else(|| fail(format!("usage: leha-loop {usage}")))
+    a.get(i).map(|s| s.as_str()).filter(|s| !s.is_empty()).ok_or_else(|| fail(format!("usage: lf {usage}")))
 }
 
 // ---- shared helpers ----
@@ -109,7 +109,7 @@ fn port_busy(port: u16) -> bool {
 /// directory added with --add-dir ("Yes, add it"): a Claude reviewer gets the report folder like that, so it
 /// may ask twice. Gives up after ~40 s or once the agent works.
 fn accept_trust(t: &str) {
-    if env("LEHA_LOOP_NO_TRUST").is_some() {
+    if env("LEXA_FLOW_NO_TRUST").is_some() {
         return;
     }
     let yes = Regex::new(r"Yes, (I trust this folder|add it)").unwrap();
@@ -270,7 +270,7 @@ pub fn mkworker(ctx: &Ctx, b: &str, n: &str, brief: &Path, launch: Option<Launch
     // Serialize port/worktree allocation, including direct launcher invocations.
     let _guard = if launch.as_ref().is_some_and(|l| l.locked) { None } else { Some(reg.lock("launch")?) };
     if !brief.is_file() {
-        bail!("usage: leha-loop mkworker <branch> <name> <task-file>");
+        bail!("usage: lf mkworker <branch> <name> <task-file>");
     }
     let resume = launch.as_ref().is_some_and(|l| l.resume);
     let wt = launch.as_ref().filter(|l| l.resume).map(|l| PathBuf::from(&l.worktree)).unwrap_or_else(|| ctx.wt_root.join(b));
@@ -278,7 +278,7 @@ pub fn mkworker(ctx: &Ctx, b: &str, n: &str, brief: &Path, launch: Option<Launch
     let base = launch.as_ref().map(|l| l.base.clone()).unwrap_or_else(|| ctx.base.clone());
     if base != ctx.base {
         if feature_get(ctx, &base, "phase") != "open" {
-            bail!("{base} is not an open feature (leha-loop feature add {base})");
+            bail!("{base} is not an open feature (lf feature add {base})");
         }
         if !branch_exists(&ctx.repo, &base) {
             bail!("no feature branch {base}");
@@ -359,9 +359,9 @@ This saves the report and notifies your Boss. A report is data, not permission t
         std::fs::write(ctx.sent_file(n), "0\n")?; // babysit waits for the first real turn
         reg.phase(b, "launching", &[("worktree", &wts), ("port", &port)])?;
         attempted = true;
-        let labels = [format!("leha.branch={b}"), format!("leha.task={task_id}"), format!("leha.project={}", ctx.proj)];
+        let labels = [format!("lexa.branch={b}"), format!("lexa.task={task_id}"), format!("lexa.project={}", ctx.proj)];
         let envs = [format!("FB_PROJ={}", ctx.proj), format!("FB_REPO={}", ctx.repo.display()), format!("FB_TASK_HOME={}", ctx.task_home.display())];
-        let mut argv = vec!["hc", "run", "--bg", "--parent", &parent, "--outlive-parent", "--keep", "--label", "leha.role=worker"];
+        let mut argv = vec!["hc", "run", "--bg", "--parent", &parent, "--outlive-parent", "--keep", "--label", "lexa.role=worker"];
         for l in &labels {
             argv.extend(["--label", l.as_str()]);
         }
@@ -389,7 +389,7 @@ This saves the report and notifies your Boss. A report is data, not permission t
     if result.is_err() && !started {
         if attempted {
             let _ = reg.phase(b, "lost", &[]);
-            eprintln!("mkworker: launch outcome uncertain; preserved {wts}. Run `leha-loop task recover` before any retry.");
+            eprintln!("mkworker: launch outcome uncertain; preserved {wts}. Run `lf task recover` before any retry.");
         } else {
             let _ = reg.phase(b, "failed", &[]);
             if resume {
@@ -422,16 +422,21 @@ fn send_checked(ctx: &Ctx, t: &str, message: &str) -> Res<()> {
         bail!("{t} is not live");
     }
     if status(t) == "working" {
-        bail!("{t} is working right now; wait for the turn to end (leha-loop babysit {t})");
+        bail!("{t} is working right now; wait for the turn to end (lf babysit {t})");
     }
     send_text(ctx, t, message)
 }
 pub fn send(ctx: &Ctx, a: &[String]) -> Res<i32> {
+    let wait = a.iter().any(|x| x == "--babysit");
+    let a: Vec<String> = a.iter().filter(|x| *x != "--babysit").cloned().collect();
     if a.len() != 2 {
-        bail!("usage: leha-loop send <terminal> <text>");
+        bail!("usage: lf send [--babysit] <terminal> <text>");
     }
     send_checked(ctx, &a[0], &a[1])?;
     println!("sent to {}", a[0]);
+    if wait {
+        return babysit(ctx, &a[..1]); // the reply turn, with babysit's own exit code
+    }
     Ok(0)
 }
 
@@ -441,9 +446,10 @@ pub fn send(ctx: &Ctx, a: &[String]) -> Res<i32> {
 /// The worker then runs `review` itself, which refuses any HEAD the Boss has not allowed.
 /// Refuses after MAX_REVIEW_ROUNDS rounds for one branch: ask the user, then pass --force.
 pub fn review_ok(ctx: &Ctx, a: &[String]) -> Res<i32> {
-    let force = a.first().is_some_and(|x| x == "--force");
-    let a = if force { &a[1..] } else { a };
-    let b = arg(a, 0, "review-ok [--force] <branch> [note]")?;
+    let (force, wait) = (a.iter().any(|x| x == "--force"), a.iter().any(|x| x == "--babysit"));
+    let a: Vec<String> = a.iter().filter(|x| *x != "--force" && *x != "--babysit").cloned().collect();
+    let a = &a[..];
+    let b = arg(a, 0, "review-ok [--force] [--babysit] <branch> [note]")?;
     let note = a.get(1).map(|s| s.as_str()).unwrap_or("");
     if !branch_exists(&ctx.repo, b) {
         bail!("no branch {b}");
@@ -461,7 +467,13 @@ pub fn review_ok(ctx: &Ctx, a: &[String]) -> Res<i32> {
         return Err(die(3, format!("{b}: this would be review round {rounds} (limit {}). Tell the user what keeps failing; after they agree, run with --force.", ctx.max_review_rounds)));
     }
     let head = short(ctx, b);
-    sset(ctx, b, &[("review_ok_sha", &head), ("phase", "review-ok")])?;
+    // The note settles how the task is to be read, so it is kept for this and every later review of the
+    // branch: the reviewer is a new agent each round and knows only what its prompt says.
+    let mut notes = sget(ctx, b, "review_notes");
+    if !note.is_empty() {
+        notes = format!("{notes}{}- round {rounds}: {note}", if notes.is_empty() { "" } else { "\n" });
+    }
+    sset(ctx, b, &[("review_ok_sha", &head), ("phase", "review-ok"), ("review_notes", &notes)])?;
     let mut msg = format!("REVIEW ALLOWED for {b}@{head} (round {rounds}). Start it now as your rules say: {} review", ctx.exe);
     if !note.is_empty() {
         msg += &format!("\nBoss: {note}");
@@ -472,7 +484,10 @@ pub fn review_ok(ctx: &Ctx, a: &[String]) -> Res<i32> {
     }
     send_checked(ctx, &w, &msg)?;
     println!("{b}@{head}: review allowed (round {rounds}), told {w}");
-    println!("next: start `leha-loop babysit {w}` now; one started before this command has already returned");
+    if wait {
+        return babysit(ctx, &[w]); // the review turn, with babysit's own exit code
+    }
+    println!("next: start `lf babysit {w}` now; one started before this command has already returned (or use review-ok --babysit)");
     Ok(0)
 }
 
@@ -482,7 +497,7 @@ pub fn review_ok(ctx: &Ctx, a: &[String]) -> Res<i32> {
 /// Only for a HEAD the Boss allowed with `review-ok`, and only once per allowance.
 /// Report: <reviews>/review-<branch>.md (the previous one is kept as review-<branch>.<sha>.md).
 pub fn review(ctx: &Ctx, a: &[String]) -> Res<i32> {
-    let Some(b) = a.first().cloned().or_else(|| cwd_branch(ctx)) else { bail!("usage: leha-loop review [branch] (run it in the worker's worktree)") };
+    let Some(b) = a.first().cloned().or_else(|| cwd_branch(ctx)) else { bail!("usage: lf review [branch] (run it in the worker's worktree)") };
     let b = b.as_str();
     if !branch_exists(&ctx.repo, b) {
         bail!("no branch {b}");
@@ -543,11 +558,15 @@ pub fn review(ctx: &Ctx, a: &[String]) -> Res<i32> {
         let brief = Some(sget(ctx, b, "task")).filter(|s| !s.is_empty()).unwrap_or_else(|| "not recorded".into());
         task = format!("{}\n\n{task}", render(ctx, "slice-review.md", &[("FEATURE", &base), ("BRANCH", b), ("BRIEF", &brief)])?);
     }
+    let notes = sget(ctx, b, "review_notes");
+    if !notes.is_empty() {
+        task += &format!("\n\nThe Boss's notes for the reviews of this branch. They settle how the task is to be read; judge the branch against them, and do not reopen what they decide:\n{notes}");
+    }
     std::fs::write(ctx.sent_file(&name), "0\n")?;
     // --add-dir: the report folder is outside the worktree, the sandbox must let Codex write there
-    let (label_branch, prompt, reviews) = (format!("leha.branch={b}"), format!("{rules}\n\n{task}"), show(&ctx.reviews));
+    let (label_branch, prompt, reviews) = (format!("lexa.branch={b}"), format!("{rules}\n\n{task}"), show(&ctx.reviews));
     let envs = [format!("FB_PROJ={}", ctx.proj), format!("FB_REPO={}", ctx.repo.display()), format!("FB_TASK_HOME={}", ctx.task_home.display())];
-    let mut argv = vec!["hc", "run", "--bg", "--parent", &w, "--outlive-parent", "--keep", "--label", "leha.role=reviewer", "--label", &label_branch, "--name", &name, "--cwd", &wts, "env"];
+    let mut argv = vec!["hc", "run", "--bg", "--parent", &w, "--outlive-parent", "--keep", "--label", "lexa.role=reviewer", "--label", &label_branch, "--name", &name, "--cwd", &wts, "env"];
     argv.extend(envs.iter().map(|s| s.as_str()));
     // What each program needs to get the prompt, the model and write access to the report folder.
     let tail: Vec<&str> = match ctx.reviewer_harness.as_str() {
@@ -581,7 +600,7 @@ pub fn review(ctx: &Ctx, a: &[String]) -> Res<i32> {
     accept_trust(&t);
     let who = if model.is_empty() { ctx.reviewer_harness.clone() } else { format!("{} {model}", ctx.reviewer_harness) };
     println!("{b}@{head} -> {name} ({t}, {who}, round {rounds}), report {reports}");
-    println!("next: `leha-loop wait-review` in the background (not babysit: Codex may stay \"working\" after its report), then read the report");
+    println!("next: `lf wait-review` in the background (not babysit: Codex may stay \"working\" after its report), then read the report");
     Ok(0)
 }
 
@@ -591,10 +610,10 @@ pub fn review(ctx: &Ctx, a: &[String]) -> Res<i32> {
 /// Exit codes: 0 verdict written (prints the verdict line and the report path),
 ///   2 the reviewer is blocked (prints its screen), 1 it died, finished without a verdict, or timed out.
 pub fn wait_review(ctx: &Ctx, a: &[String]) -> Res<i32> {
-    let Some(b) = a.first().cloned().or_else(|| cwd_branch(ctx)) else { bail!("usage: leha-loop wait-review [branch] (run it in the worker's worktree)") };
+    let Some(b) = a.first().cloned().or_else(|| cwd_branch(ctx)) else { bail!("usage: lf wait-review [branch] (run it in the worker's worktree)") };
     let (r, sha) = (sget(ctx, &b, "reviewer"), sget(ctx, &b, "review_sha"));
     if r.is_empty() || sha.is_empty() {
-        bail!("no review of {b} in progress (`leha-loop review` starts one)");
+        bail!("no review of {b} in progress (`lf review` starts one)");
     }
     let screen = || nonblank_tail(&hc_read(&r, 30), 20).iter().map(|l| clip(l)).collect::<Vec<_>>().join("\n");
     let mut idle = 0;
@@ -636,7 +655,7 @@ pub fn wait_review(ctx: &Ctx, a: &[String]) -> Res<i32> {
 fn merger_ready(ctx: &Ctx) -> Res<String> {
     let m = ctx.merger();
     if !live(&m) {
-        bail!("{m} is not live (leha-loop team-up starts it)");
+        bail!("{m} is not live (lf team-up starts it)");
     }
     if status(&m) == "working" {
         bail!("{m} is busy");
@@ -654,7 +673,7 @@ fn wait_merged(ctx: &Ctx, m: &str, what: &str, tip: &str, base: &str) -> i32 {
     let (mut idle, mut over) = (0, false);
     for _ in 0..1440 {
         if !live(m) {
-            println!("NOT MERGED — {m} is not live (leha-loop team-up)");
+            println!("NOT MERGED — {m} is not live (lf team-up)");
             return 1;
         }
         // Over: a turn newer than our message has ended, or the merger has sat idle for a minute.
@@ -695,7 +714,7 @@ pub fn merge(ctx: &Ctx, a: &[String]) -> Res<i32> {
     let base = base_of(ctx, b);
     let twt = target_wt(ctx, &base);
     if twt.is_empty() || !p(&twt).is_dir() {
-        bail!("no checkout of {base} to merge {b} into (leha-loop feature list)");
+        bail!("no checkout of {base} to merge {b} into (lf feature list)");
     }
     Reg::new(ctx)?.phase(b, "merging", &[])?;
     let rules = render(ctx, "merger.md", &[("BASE", &base), ("TARGET_WT", &twt)])?;
@@ -706,7 +725,7 @@ pub fn merge(ctx: &Ctx, a: &[String]) -> Res<i32> {
         let tip = commit(&ctx.repo, b);
         return Ok(wait_merged(ctx, &m, b, &tip, &base));
     }
-    println!("{b} -> {m}; watch it with `leha-loop babysit {m}`, or use `leha-loop merge --wait` to get MERGED / NOT MERGED");
+    println!("{b} -> {m}; watch it with `lf babysit {m}`, or use `lf merge --wait` to get MERGED / NOT MERGED");
     Ok(0)
 }
 
@@ -727,7 +746,7 @@ pub fn team_down(ctx: &Ctx, a: &[String]) -> Res<i32> {
         let _ = std::fs::remove_file(ctx.sent_file(name));
         println!("{name}: stopped and removed");
     }
-    println!("`leha-loop team-up` starts them again; `leha-loop watch --stop` stops the watchdog");
+    println!("`lf team-up` starts them again; `lf watch --stop` stops the watchdog");
     Ok(0)
 }
 
@@ -786,7 +805,7 @@ pub fn feature(ctx: &Ctx, a: &[String]) -> Res<i32> {
                 git_ok(&ctx.repo, &["branch", "-D", f]);
                 return Err(e);
             }
-            println!("{f}: integration branch from {} in {wts}; add slices with `leha-loop task add --into {f}`", ctx.base);
+            println!("{f}: integration branch from {} in {wts}; add slices with `lf task add --into {f}`", ctx.base);
         }
         "list" => println!("{}", serde_json::to_string_pretty(&reg.feature_list()?)?),
         "check" => {
@@ -814,7 +833,7 @@ pub fn feature(ctx: &Ctx, a: &[String]) -> Res<i32> {
                 let tip = commit(&ctx.repo, f);
                 return Ok(wait_merged(ctx, &m, &format!("feature {f}"), &tip, &ctx.base));
             }
-            println!("{f} -> {m}; watch it with `leha-loop babysit {m}`, or use `leha-loop feature merge --wait` to get MERGED / NOT MERGED");
+            println!("{f} -> {m}; watch it with `lf babysit {m}`, or use `lf feature merge --wait` to get MERGED / NOT MERGED");
         }
         "cleanup" => {
             let abandon = a.get(1).is_some_and(|x| x == "--abandon");
@@ -846,7 +865,7 @@ pub fn feature(ctx: &Ctx, a: &[String]) -> Res<i32> {
             state::set(&ctx.features_file, f, &[("phase", if abandon { "abandoned" } else { "merged" })])?;
             println!("cleaned up feature {f}");
         }
-        _ => bail!("usage: leha-loop {usage}"),
+        _ => bail!("usage: lf {usage}"),
     }
     Ok(0)
 }
@@ -1025,6 +1044,13 @@ pub fn restart_dev(ctx: &Ctx, _: &[String]) -> Res<i32> {
     Ok(0)
 }
 
+/// Whether a process's command line (`ps -o args=`) is this program, under either of its names, running `watch`.
+fn is_watchdog(args: &str) -> bool {
+    let name = |path: &str| path.rsplit('/').next().unwrap_or("").to_string();
+    let mut words = args.split_whitespace();
+    words.next().is_some_and(|program| ["lf", "lexa-flow"].contains(&name(program).as_str())) && words.any(|w| w == "watch")
+}
+
 // ---- status ----
 
 /// Summary: config, team, workers, worktrees, unarchived changes, unpushed commits.
@@ -1073,7 +1099,7 @@ pub fn status_cmd(ctx: &Ctx, _: &[String]) -> Res<i32> {
 // ---- babysit ----
 
 /// Watches an agent in hc until its turn ends, then prints the screen tail.
-/// - If a leha-loop command just sent the agent something, waits for that newer turn
+/// - If a lexa-flow command just sent the agent something, waits for that newer turn
 ///   (no instant exit with the previous turn's screen).
 /// - Asks the agent to continue when the API connection dropped (status "error", or an API
 ///   error on the very last lines of the screen); waits out usage limits.
@@ -1204,7 +1230,7 @@ fn problems(ctx: &Ctx, mins: u64) -> Vec<(String, String)> {
         let mut told = false;
         match st.as_str() {
             "blocked" => add(format!("{b}:worker-blocked"), format!("{b}: worker {w} is BLOCKED, waiting for a decision on its screen")),
-            "error" => add(format!("{b}:worker-error"), format!("{b}: worker {w} is in error (API?); `leha-loop babysit {w}` resumes it")),
+            "error" => add(format!("{b}:worker-error"), format!("{b}: worker {w} is in error (API?); `lf babysit {w}` resumes it")),
             "working" if stalled(ctx, &w) => add(format!("{b}:worker-stalled"), format!("{b}: worker {w} is \"working\" but its screen has not changed for {} min", 3 * mins)),
             _ => {}
         }
@@ -1213,7 +1239,7 @@ fn problems(ctx: &Ctx, mins: u64) -> Vec<(String, String)> {
             if let Some((v, _)) = report_verdict(ctx, &b).filter(|(_, rsha)| same_commit(&ctx.repo, rsha, &sha)) {
                 if st != "working" && idle_min(&w) >= 5 {
                     told = true;
-                    add(format!("{b}:verdict-unread:{sha}"), format!("{b}: review of {sha} is done ({v}) but worker {w} has not picked it up for {} min; tell it with `leha-loop send`", idle_min(&w)));
+                    add(format!("{b}:verdict-unread:{sha}"), format!("{b}: review of {sha} is done ({v}) but worker {w} has not picked it up for {} min; tell it with `lf send`", idle_min(&w)));
                 }
             } else if !r.is_empty() {
                 if !live(&r) {
@@ -1243,13 +1269,13 @@ fn problems(ctx: &Ctx, mins: u64) -> Vec<(String, String)> {
         }
     }
     if hc_get(&m).is_some() && !live(&m) {
-        add("team:merger-gone".into(), format!("merger {m} is gone (`leha-loop team-up` restarts it)"));
+        add("team:merger-gone".into(), format!("merger {m} is gone (`lf team-up` restarts it)"));
     }
     if status(&m) == "blocked" {
         add("team:merger-blocked".into(), format!("merger {m} is BLOCKED (hc read {m})"));
     }
     if !ctx.dev_cmd.is_empty() && !live(&ctx.dev_name) {
-        add("team:dev-gone".into(), format!("dev server {} is down (`leha-loop restart-dev`)", ctx.dev_name));
+        add("team:dev-gone".into(), format!("dev server {} is down (`lf restart-dev`)", ctx.dev_name));
     }
     out
 }
@@ -1266,7 +1292,7 @@ pub fn watch(ctx: &Ctx, a: &[String]) -> Res<i32> {
     if a.first().is_some_and(|x| x == "--stop") {
         let pid = std::fs::read_to_string(&pid_file).unwrap_or_default().trim().to_string();
         // Only a process that is really this watchdog is stopped: the pid may have been reused.
-        let running = || !pid.is_empty() && exec(&["ps", "-p", &pid, "-o", "args="], None, None).map(|o| o.out.contains("leha-loop") && o.out.contains("watch")).unwrap_or(false);
+        let running = || !pid.is_empty() && exec(&["ps", "-p", &pid, "-o", "args="], None, None).map(|o| is_watchdog(&o.out)).unwrap_or(false);
         if running() {
             // Ask first, so the watchdog ends with exit 0 and not as a killed (failed) background command.
             let _ = std::fs::write(ctx.state.join("watch.stop"), "");
@@ -1312,12 +1338,12 @@ pub fn watch(ctx: &Ctx, a: &[String]) -> Res<i32> {
             for (k, m) in &found {
                 println!("{} {m}", if seen.contains(k) { " " } else { "*" });
             }
-            println!("Handle them, then start `leha-loop watch` again in the background.");
+            println!("Handle them, then start `lf watch` again in the background.");
             return Ok(0);
         }
         for _ in 0..mins * 20 {
             if ctx.state.join("watch.stop").exists() {
-                println!("watchdog stopped on request (leha-loop watch --stop)");
+                println!("watchdog stopped on request (lf watch --stop)");
                 return Ok(0);
             }
             sleep(3);
