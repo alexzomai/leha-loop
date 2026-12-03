@@ -68,8 +68,12 @@ with open(root/'hc.lock','a') as lock:
   print(t.get('screen','') if t else '')
  elif args[0]=='keys':
   t=next((v for k,v in db.items() if args[1] in [k,v.get('name')]),None)
-  if t and args[2]=='down':t['screen']=t.get('screen','').replace('❯ No, exit','  No, exit').replace('  Yes, I trust','❯ Yes, I trust')
-  if t and args[2]=='enter':t['screen']='';t['status']['state']='working'
+  if t and args[2]=='down':t['screen']=t.get('screen','').replace('❯ No, exit','  No, exit').replace('  Yes, ','❯ Yes, ')
+  if t and args[2]=='enter':  # the next dialog, if the fixture has one, otherwise the agent starts working
+   more=t.pop('next_screens',None) or os.environ.get('HC_NEXT_SCREEN','').split('|||')[1:] if not t.get('dialogs_done') else []
+   t['dialogs_done']=True
+   if more:t['screen']=more[0];t['next_screens']=more[1:]
+   else:t['screen']='';t['status']['state']='working'
   if t:(root/'hc.json').write_text(json.dumps(db))
   print('')
  elif args[0]=='wait':print('')
@@ -481,16 +485,21 @@ class TaskTests(unittest.TestCase):
         (self.home/'.cache/leha-loop/fixture/reviews/review-feature.md').write_text('feature@'+head+': '+verdict+' — fixture\n');return head
 
     def test_trust_dialog_of_a_new_worktree_is_accepted_for_each_agent_program(self):
-        del self.env['LEHA_LOOP_NO_TRUST'];self.env['LEHA_LOOP_TEST_FAST']='1';self.env['HC_NEW_STATUS']='blocked'
+        del self.env['LEHA_LOOP_NO_TRUST'];self.env['LEHA_LOOP_TEST_FAST']='1';self.env['HC_NEW_STATUS']='blocked';self.env['MAX_PARALLEL_WORKERS']='4'
         # Claude Code: the cursor starts on "No, exit", so it must move before Enter
         self.env['HC_NEW_SCREEN']='Do you trust the files in this folder?\n❯ No, exit\n  Yes, I trust this folder\n'
         t=self.launch(self.add('one'));keys=[c[1:] for c in self.calls('keys')];self.assertEqual(keys,[[t['terminal'],'down'],[t['terminal'],'enter']])
         # Codex: one Enter
         self.env['HC_NEW_SCREEN']='Do you trust the contents of this directory?\n> 1. Trust this folder and continue\n'
         t=self.launch(self.add('two','b.txt'));self.assertEqual([c[1:] for c in self.calls('keys')][2:],[[t['terminal'],'enter']])
+        # a Claude reviewer: Claude asks about the report folder it gets with --add-dir, after the worktree itself
+        self.env['HC_NEW_SCREEN']='Do you trust the files in this folder?\n❯ No, exit\n  Yes, I trust this folder\n'
+        self.env['HC_NEXT_SCREEN']='|||Adding a new directory:\n❯ No, exit\n  Yes, add it\n'
+        t=self.launch(self.add('four','d.txt'));self.assertEqual([c[2] for c in self.calls('keys')][3:],['down','enter','down','enter']);del self.env['HC_NEXT_SCREEN']
+        self.assertEqual(self.db()[t['terminal']]['status']['state'],'working')
         # no dialog, the agent is already working: nothing is pressed
-        self.env['HC_NEW_STATUS']='working';self.env['HC_NEW_SCREEN']='';self.env['MAX_PARALLEL_WORKERS']='3'
-        self.launch(self.add('three','c.txt'));self.assertEqual(len(self.calls('keys')),3)
+        self.env['HC_NEW_STATUS']='working';self.env['HC_NEW_SCREEN']=''
+        self.launch(self.add('three','c.txt'));self.assertEqual(len(self.calls('keys')),7)
     def test_verdict_exit_codes_are_the_contract(self):
         t=self.launch(self.add());self.change(t)
         r=self.run_cmd('verdict','feature');self.assertEqual(r.returncode,5,r.stdout+r.stderr);self.assertIn('NONE',r.stdout)

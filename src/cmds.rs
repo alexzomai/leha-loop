@@ -105,22 +105,30 @@ fn port_busy(port: u16) -> bool {
 }
 /// A new worktree is a new folder for the agent, and both Claude Code and Codex first ask whether to
 /// trust it. It is a worktree we just created, so accept: Claude "Yes, I trust this folder" (the cursor
-/// starts on "No, exit", so move to it first), Codex "Trust and continue". Gives up after ~40 s or once the agent works.
+/// starts on "No, exit", so move to it first), Codex "Trust and continue". Claude asks the same way about a
+/// directory added with --add-dir ("Yes, add it"): a Claude reviewer gets the report folder like that, so it
+/// may ask twice. Gives up after ~40 s or once the agent works.
 fn accept_trust(t: &str) {
     if env("LEHA_LOOP_NO_TRUST").is_some() {
         return;
     }
-    let selected = Regex::new(r"❯ *Yes, I trust this folder").unwrap();
+    let yes = Regex::new(r"Yes, (I trust this folder|add it)").unwrap();
+    let selected = Regex::new(r"❯ *Yes, (I trust this folder|add it)").unwrap();
+    let mut accepted = 0;
     for _ in 0..20 {
         sleep(2);
         if status(t) == "working" {
             return;
         }
         let screen = hc_read(t, 30);
-        if screen.contains("Yes, I trust this folder") {
+        if yes.is_match(&screen) {
             if selected.is_match(&screen) {
                 quiet(&["hc", "keys", t, "enter"]);
-                return;
+                accepted += 1;
+                if accepted >= 2 {
+                    return;
+                }
+                continue; // the folder first, then perhaps an added directory
             }
             quiet(&["hc", "keys", t, "down"]);
         } else if screen.contains("Trust this folder") {

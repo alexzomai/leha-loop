@@ -16,6 +16,7 @@
 # tokens blanked, so it can work for the tokens' remaining lifetime but can never rotate (and so
 # invalidate) the host's login. The copy lives in $BOX/home and is deleted by `down`.
 # Models: LEHA_BOSS_MODEL / LEHA_WORKER_MODEL (explicit ids; defaults below).
+# LEHA_REVIEWER=claude makes the reviewer a Claude ($LEHA_BOSS_MODEL) instead of Codex.
 # LEHA_INSTALL=git installs the pushed version from GitHub (`cargo install --git`) instead of this checkout.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd); ROOT=$(cd "$HERE/../.." && pwd)
@@ -57,6 +58,8 @@ PY
   printf '[projects."%s"]\ntrust_level = "trusted"\n' "$TOY" > "$BOX/home/.codex/config.toml"
   cp -r "$HERE/toy" "$BOX/home/work/toy"; cp "$HERE/request.md" "$BOX/home/work/request.md"
   # The sandbox is the isolation, so agents run without permission prompts and Codex without its own sandbox.
+  if [ "${LEHA_REVIEWER:-codex}" = claude ]; then reviewer="REVIEWER_CMD=(claude --model $BOSS_MODEL --dangerously-skip-permissions)"
+  else reviewer=$'REVIEWER_CMD=(codex --no-daemon --dangerously-bypass-approvals-and-sandbox)\nREVIEWER_MODEL=latest-sol'; fi
   cat > "$BOX/home/.config/leha-loop/toy.env" <<CONF
 REPO_PATH=$TOY
 BASE=main
@@ -68,8 +71,7 @@ DEV_CMD=()
 WORKER_PORTS=3900-3949
 WORKER_CMD=(claude --model $WORKER_MODEL --effort medium --dangerously-skip-permissions)
 MERGER_CMD=(claude --model $WORKER_MODEL --effort medium --dangerously-skip-permissions)
-REVIEWER_CMD=(codex --no-daemon --dangerously-bypass-approvals-and-sandbox)
-REVIEWER_MODEL=latest-sol
+$reviewer
 COPY=()
 CONF
   cat > "$BOX/home/.config/leha-loop/toy.notes.md" <<'NOTES'
