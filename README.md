@@ -132,7 +132,8 @@ Each project has one config at `~/.config/leha-loop/<repo-folder>.env`. It is ba
 | `PREFIX` | `myproj-` | terminal name prefix |
 | `WORKER_CMD` | `(claude --model claude-opus-5-5 --permission-mode auto)` | how workers start |
 | `MERGER_CMD` | same shape | how the merger starts |
-| `REVIEWER_CMD` / `REVIEWER_MODEL` | `(codex …)` / `latest-sol` | how reviewers start; `REVIEWER_MODEL=none` for a reviewer that is not Codex |
+| `REVIEWER_CMD` / `REVIEWER_MODEL` | `(codex …)` / `latest-sol` | how reviewers start |
+| `WORKER_HARNESS` / `MERGER_HARNESS` / `REVIEWER_HARNESS` | `claude`, `codex`, `other` | which agent program a command starts, when its name does not say (a wrapper script). Any program works: put `{prompt}` in the command where it takes its prompt |
 | `MAX_REVIEW_ROUNDS` | `3` | rounds before the boss asks you |
 | `SLICE_DEPTH` | `normal` | how deep the boss cuts a feature: `off` (one branch), `coarse` (2-3 slices), `normal`, `fine` (one behaviour per slice) |
 | `MAX_SLICE_LINES` | `400` | overrides the depth's size limit: changed lines per branch before the boss is warned to split it |
@@ -166,7 +167,8 @@ One binary, `leha-loop`, written in Rust. It finds the project from the current 
 | `leha-loop review-ok <branch>` | boss | allows a review of exactly the current HEAD |
 | `leha-loop review` | worker | starts a fresh Codex reviewer beside itself |
 | `leha-loop verdict <branch>` | boss | `APPROVED` / `STALE` / `NONE` for the current HEAD |
-| `leha-loop merge <branch>` | boss | hands an approved branch to the merger |
+| `leha-loop merge [--wait] <branch>` | boss | hands an approved branch to the merger; `--wait` ends with `MERGED` or `NOT MERGED` |
+| `leha-loop team-down` / `watch --stop` | boss | stops the merger and dev server / the watchdog when the work is done |
 | `leha-loop restart-dev` | boss | restarts the dev server in place |
 | `leha-loop cleanup-worker <branch> <name>` | boss | removes worker, reviewer, space, worktree and branch |
 | `leha-loop playbook [boss\|tasks\|config]` | anyone | prints the boss's playbook, the task contract or the config template |
@@ -186,7 +188,7 @@ One binary, `leha-loop`, written in Rust. It finds the project from the current 
 <details>
 <summary><b>Why Codex for review instead of another Claude?</b></summary>
 
-A different model catches different mistakes, and a fresh reviewer per round has no memory of defending earlier code. Change `REVIEWER_CMD` if you want something else.
+A different model catches different mistakes, and a fresh reviewer per round has no memory of defending earlier code. Change `REVIEWER_CMD` if you want something else: any agent program can be the reviewer, the worker or the merger.
 </details>
 
 <details>

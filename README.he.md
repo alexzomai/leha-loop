@@ -137,7 +137,8 @@ cd /path/to/big-project && leha-loop install-skill           # the boss role, in
 | `PREFIX` | `myproj-` | קידומת לשמות הטרמינלים |
 | `WORKER_CMD` | `(claude --model claude-opus-5-5 --permission-mode auto)` | איך מופעלים עובדים |
 | `MERGER_CMD` | באותה צורה | איך מופעל הממזג |
-| `REVIEWER_CMD` / `REVIEWER_MODEL` | `(codex …)` / `latest-sol` | איך מופעלים סוקרים; `REVIEWER_MODEL=none` לסוקר שאינו Codex |
+| `REVIEWER_CMD` / `REVIEWER_MODEL` | `(codex …)` / `latest-sol` | איך מופעלים סוקרים |
+| `WORKER_HARNESS` / `MERGER_HARNESS` / `REVIEWER_HARNESS` | `claude`, `codex`, `other` | איזו תוכנת סוכן הפקודה מפעילה, כשהשם שלה לא מגלה זאת (סקריפט עוטף). כל תוכנה מתאימה: שימו `{prompt}` בפקודה במקום שבו היא מקבלת את הפרומפט |
 | `MAX_REVIEW_ROUNDS` | `3` | סבבי סקירה לפני שהבוס שואל אתכם |
 | `SLICE_DEPTH` | `normal` | כמה דק הבוס פורס פיצ'ר: `off` (ענף אחד), `coarse` (2–3 פרוסות), `normal`, `fine` (התנהגות אחת לפרוסה) |
 | `MAX_SLICE_LINES` | `400` | עוקף את מגבלת הגודל של העומק שנבחר: מספר השורות ששונו בענף שמעליו הבוס מקבל אזהרה |
@@ -171,7 +172,8 @@ cd /path/to/big-project && leha-loop install-skill           # the boss role, in
 | `leha-loop review-ok <branch>` | בוס | מאשר סקירה של ה-HEAD הנוכחי בדיוק |
 | `leha-loop review` | עובד | מפעיל סוקר חדש לידו |
 | `leha-loop verdict <branch>` | בוס | `APPROVED` / `STALE` / `NONE` עבור ה-HEAD הנוכחי |
-| `leha-loop merge <branch>` | בוס | מעביר ענף מאושר לממזג |
+| `leha-loop merge [--wait] <branch>` | בוס | מעביר ענף מאושר לממזג; עם `--wait` מסתיים ב-`MERGED` או `NOT MERGED` |
+| `leha-loop team-down` / `watch --stop` | בוס | עוצר את הממזג ואת שרת הפיתוח / את כלב השמירה כשהעבודה הסתיימה |
 | `leha-loop restart-dev` | בוס | מפעיל מחדש את שרת הפיתוח במקומו |
 | `leha-loop cleanup-worker <branch> <name>` | בוס | מסיר עובד, סוקר, מרחב, worktree וענף |
 | `leha-loop playbook [boss\|tasks\|config]` | כל אחד | מדפיס את מדריך הבוס, את חוזה המשימות או את תבנית ההגדרות |
@@ -191,7 +193,7 @@ cd /path/to/big-project && leha-loop install-skill           # the boss role, in
 <details>
 <summary><b>למה Codex סוקר ולא עוד Claude?</b></summary>
 
-מודל אחר תופס טעויות אחרות, ולסוקר חדש בכל סבב אין זיכרון של הגנה על קוד קודם. רוצים אחרת? שנו את `REVIEWER_CMD` (לסוקר שאינו Codex הגדירו `REVIEWER_MODEL=none`).
+מודל אחר תופס טעויות אחרות, ולסוקר חדש בכל סבב אין זיכרון של הגנה על קוד קודם. רוצים אחרת? שנו את `REVIEWER_CMD`: כל תוכנת סוכן יכולה להיות הסוקר, העובד או הממזג.
 </details>
 
 <details>

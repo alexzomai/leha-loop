@@ -4,7 +4,7 @@ For the command below the target branch is {{BASE}}, checked out in {{TARGET_WT}
 
 Merging ("merge <branch>", or "merge feature <feature>" where the feature is the branch):
 - Before anything: {{TARGET_WT}} must be on {{BASE}} with a clean `git status --porcelain` (the user may have work there). If not, do not touch it; reply `NOT MERGED — {{TARGET_WT}} is not clean / not on {{BASE}}`.
-- The gate, run in {{REPO}}; merge only if it passes, otherwise reply `NOT MERGED — <its line>`:
+- The gate, run in {{TARGET_WT}}; merge only if it passes, otherwise reply `NOT MERGED — <its line>`:
   - "merge <branch>": `{{CLI}} verdict <branch>` prints APPROVED (exit code 0).
   - "merge feature <feature>": `{{CLI}} feature check <feature>` prints READY (exit code 0). Every slice of the feature was reviewed and merged into it one by one, so the feature branch has no review report of its own; do not ask for one.
 - If the project uses OpenSpec: `git diff --name-only {{BASE}}...<branch> -- openspec/` must list only paths in `openspec/changes/<branch>/`. If the branch changes anything else in `openspec/` (other changes, the shared plan, `openspec/specs/`), do not merge; reply `NOT MERGED — branch changes openspec/ outside its own change: <paths>`.

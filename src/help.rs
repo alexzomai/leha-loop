@@ -4,16 +4,21 @@
 pub fn of(cmd: &str) -> Option<&'static str> {
     Some(match cmd {
         "status" => "leha-loop status
-Boss. Read-only summary: config, the project's slicing depth, project terminals, branches in work with their verdicts, durable tasks,
+Boss. Read-only summary: config, which program plays each role (`Agents:`), the project's slicing depth, project terminals, branches in work with their verdicts, durable tasks,
 features and slices, worktrees, branches not merged into BASE, OpenSpec changes, unpushed commits.
 Use it after a restart or context compaction instead of relying on memory.",
         "team-up" => "leha-loop team-up
 Boss. Starts the merger (MERGE_TAB tab) and the dev server (DEV_TAB tab) in the Boss's app space.
 Live terminals are left alone, so it is safe to rerun; a recreated one takes the old one's place.",
+        "team-down" => "leha-loop team-down [--force]
+Boss, when the work is finished and the terminals should go. Stops and removes the merger and the dev
+server; `team-up` starts them again. Refuses while the merger is working, unless --force.
+Workers are not touched (cleanup-worker); the watchdog is stopped with `leha-loop watch --stop`.",
         "restart-dev" => "leha-loop restart-dev
 Boss. Restarts the DEV_CMD dev server in the same place in the layout (after a merge into BASE).",
         "watch" => "leha-loop watch [minutes]
 leha-loop watch --once
+leha-loop watch --stop      stops this project's running watchdog
 Boss. Watchdog. Run it in the background; it checks the project every N minutes (10) and exits 0 with a
 report only when it finds a problem it has not reported yet. Handle it, then start watch again.
 --once prints every current problem now (\"all fine\" if none).
@@ -76,11 +81,15 @@ A review that ended without a verdict (the reviewer crashed or could not start) 
 retry keeps the round number.
 Exit code 3: this would exceed MAX_REVIEW_ROUNDS. Tell the user what keeps failing; --force only after they agree.",
         "review" => "leha-loop review [branch]
-Worker, in its own worktree (the branch defaults to the worktree's). Starts a new Codex reviewer in a pane
+Worker, in its own worktree (the branch defaults to the worktree's). Starts a new reviewer in a pane
 to the right, as a native child of the worker, replacing the previous reviewer of the branch.
 Only for the exact HEAD the Boss allowed with review-ok, and once per allowance.
-The reviewer is REVIEWER_CMD. For Codex the tool appends `-m <model> --add-dir <reviews> <prompt>`;
-with REVIEWER_MODEL=none it appends only the prompt, for any other reviewer program.
+The reviewer is REVIEWER_CMD, any agent program. What the tool appends depends on the program
+(recognised by name, or set with REVIEWER_HARNESS=claude|codex|other):
+  codex   -m <model> --add-dir <reviews> <prompt>
+  claude  [--model <model>] <prompt> --add-dir <reviews>
+  other   <prompt>
+A command that contains {prompt} gets nothing appended; {model} and {reviews} are filled in too.
 Report: <reviews>/review-<branch>.md. Next: `leha-loop wait-review` in the background.",
         "wait-review" => "leha-loop wait-review [branch]
 Worker, in the background after `review`. Waits for the report's verdict line for the reviewed HEAD
@@ -93,11 +102,14 @@ BASE, or its feature branch for a slice.
 Exit codes: 0 APPROVED for the current HEAD; 3 STALE (the base changed the same files since the branch
 forked: the worker merges the base in, then a new review); 4 CHANGES requested; 5 NONE (no report for
 the current HEAD); 1 no such branch.",
-        "merge" => "leha-loop merge <branch>
+        "merge" => "leha-loop merge [--wait] <branch>
 Boss. Hands an approved branch to the merger with a fresh merger context. Refuses unless `verdict` is
 APPROVED for the current HEAD and the merger is live and idle. A slice is merged into its feature branch
-in that feature's integration worktree. Then `leha-loop babysit <merger>`: the reply is
-`MERGED <hash>` or `NOT MERGED — <reason>`. After MERGED: `task accept`, then `cleanup-worker`.",
+in that feature's integration worktree.
+--wait (run it in the background) waits for the result and prints one line: `MERGED: …` (exit 0, the
+branch is in its base according to git) or `NOT MERGED — <reason>` (exit 1). Without it, watch the
+merger with `leha-loop babysit <merger>`. After MERGED: `task accept`, then `cleanup-worker`.
+`leha-loop feature merge --wait <feature>` works the same way.",
         "cleanup-worker" => "leha-loop cleanup-worker [--abandon] <branch> <terminal-name>
 Boss. Removes a worker: its dev server, terminal, reviewer, app space, worktree and branch. Every check
 runs before anything is deleted: merged into its base, clean worktree, task accepted, no new variables in

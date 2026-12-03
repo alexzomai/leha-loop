@@ -34,6 +34,10 @@ pub struct Ctx {
     pub merger_cmd: Vec<String>,
     pub reviewer_cmd: Vec<String>,
     pub reviewer_model: String,
+    /// Which agent program each command starts: claude, codex or other.
+    pub worker_harness: String,
+    pub merger_harness: String,
+    pub reviewer_harness: String,
     pub copy: Vec<String>,
     pub wt_setup: String,
     pub merger_reset: String,
@@ -44,8 +48,9 @@ pub struct Ctx {
 // Sources the config (it is bash: arrays in parentheses) and prints what it set, NUL-separated.
 // Variables already in the environment show through, exactly as when the scripts sourced it.
 const DUMP: &str = r#"
-[ -n "$1" ] && . "$1"
-for v in REPO_PATH BASE PREFIX WT_ROOT REVIEWS MAX_REVIEW_ROUNDS MERGE_TAB DEV_TAB DEV_NAME DEV_PORT WORKER_PORTS REVIEWER_MODEL WT_SETUP MERGER_RESET NOTES_FILE MAX_PARALLEL_WORKERS MAX_SLICE_LINES SLICE_DEPTH FB_TASK_HOME; do
+# A config with a syntax error must stop the tool: sourcing it would apply only the lines before the error.
+if [ -n "$1" ]; then bash -n "$1" || exit 3; . "$1"; fi
+for v in REPO_PATH BASE PREFIX WT_ROOT REVIEWS MAX_REVIEW_ROUNDS MERGE_TAB DEV_TAB DEV_NAME DEV_PORT WORKER_PORTS REVIEWER_MODEL WT_SETUP MERGER_RESET NOTES_FILE MAX_PARALLEL_WORKERS MAX_SLICE_LINES SLICE_DEPTH WORKER_HARNESS MERGER_HARNESS REVIEWER_HARNESS FB_TASK_HOME; do
   eval "[ \"\${$v+x}\" ]" && eval "printf 'S\\0%s\\0%s\\0' \"$v\" \"\${$v}\""
 done
 for v in WORKER_CMD MERGER_CMD REVIEWER_CMD DEV_CMD COPY; do
@@ -76,7 +81,9 @@ pub fn load() -> Res<Ctx> {
     let arg = conf.as_ref().map(|c| show(c)).unwrap_or_default();
     let o = run(&["bash", "-c", DUMP, "leha-loop-config", &arg])?;
     if !o.ok() {
-        bail!("cannot read the project config {arg}: {}", o.err.trim());
+        // Bash quotes the offending line in its message, and a config line may hold a secret: only the line number is shown.
+        let line = regex::Regex::new(r"line (\d+):").unwrap().captures(&o.err).map(|c| format!(" at line {}", &c[1])).unwrap_or_default();
+        bail!("cannot read the project config {arg}: bash syntax error{line}. Nothing was run with it; fix the file and check it with `bash -n {arg}`");
     }
     let mut scalars: HashMap<String, String> = HashMap::new();
     let mut arrays: HashMap<String, Vec<String>> = HashMap::new();
@@ -129,6 +136,21 @@ pub fn load() -> Res<Ctx> {
     if reviewer_cmd.is_empty() {
         reviewer_cmd = ["codex", "--no-daemon", "-s", "workspace-write", "-a", "never"].map(String::from).to_vec();
     }
+    let harness_of = |key: &str, cmd: &[String]| -> Res<String> {
+        match set(key) {
+            None => Ok(harness(cmd).to_string()),
+            Some(h) if ["claude", "codex", "other"].contains(&h.as_str()) => Ok(h),
+            Some(h) => Err(fail(format!("{key} must be claude, codex or other (not {h})"))),
+        }
+    };
+    let (worker_harness, merger_harness) = (harness_of("WORKER_HARNESS", &worker_cmd)?, harness_of("MERGER_HARNESS", &merger_cmd)?);
+    // REVIEWER_MODEL=none is the older way to say "not Codex, add nothing".
+    let reviewer_harness = if get("REVIEWER_MODEL", "") == "none" && set("REVIEWER_HARNESS").is_none() { "other".to_string() } else { harness_of("REVIEWER_HARNESS", &reviewer_cmd)? };
+    let reset_default = match merger_harness.as_str() {
+        "claude" => "/clear",
+        "codex" => "/new",
+        _ => "",
+    };
     let mut copy = arr("COPY");
     if copy.is_empty() {
         copy = ["node_modules", ".env", ".env.local"].map(String::from).to_vec();
@@ -154,7 +176,10 @@ pub fn load() -> Res<Ctx> {
         reviewer_model: get("REVIEWER_MODEL", "latest-sol"),
         wt_setup: get("WT_SETUP", ""),
         // Slash command that gives the merger a fresh context before each merge (empty: keep the context)
-        merger_reset: set("MERGER_RESET").unwrap_or_else(|| "/clear".into()),
+        merger_reset: set("MERGER_RESET").unwrap_or_else(|| reset_default.into()),
+        worker_harness,
+        merger_harness,
+        reviewer_harness,
         boss: env("HC_TERMINAL_ID"),
         repo, proj, conf, prefix, state, reviews, task_home, worker_cmd, merger_cmd, reviewer_cmd, copy,
     };
@@ -165,6 +190,28 @@ pub fn load() -> Res<Ctx> {
     std::fs::create_dir_all(&ctx.reviews)?;
     crate::state::init(&ctx.state_file).map_err(|_| fail("cannot initialize runtime state safely"))?;
     Ok(ctx)
+}
+
+/// The agent program a command starts, from the program's name: claude, codex or other.
+/// `env VAR=value …` in front of it is skipped; a wrapper script is "other" unless the config says more.
+pub fn harness(cmd: &[String]) -> &'static str {
+    let program = cmd.iter().find(|a| a.as_str() != "env" && !a.contains('=') && !a.starts_with('-')).map(|a| a.rsplit('/').next().unwrap_or(a));
+    match program {
+        Some("claude") => "claude",
+        Some("codex") => "codex",
+        _ => "other",
+    }
+}
+
+/// An agent command with its prompt. `{prompt}` (and other `{name}` placeholders) in the command are
+/// filled in; a command without `{prompt}` gets `tail` appended, which ends with the prompt.
+pub fn agent_argv(cmd: &[String], vars: &[(&str, &str)], tail: &[&str]) -> Vec<String> {
+    let fill = |a: &String| vars.iter().fold(a.clone(), |s, (k, v)| s.replace(&format!("{{{k}}}"), v));
+    let mut argv: Vec<String> = cmd.iter().map(fill).collect();
+    if !cmd.iter().any(|a| a.contains("{prompt}")) {
+        argv.extend(tail.iter().map(|s| s.to_string()));
+    }
+    argv
 }
 
 /// Slicing depths: name, changed lines a slice should stay under (0: no limit), what the Boss does.

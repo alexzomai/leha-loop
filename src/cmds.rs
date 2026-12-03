@@ -152,9 +152,14 @@ fn reset(t: &str, command: &str) {
 /// Codex model for reviewers: REVIEWER_MODEL, where "latest-sol" means the newest gpt-<version>-sol
 /// in Codex's model cache (falls back to gpt-6.1-sol if the cache has none).
 fn reviewer_model(ctx: &Ctx) -> String {
-    // "none": the reviewer is not Codex; no model or directory arguments are added.
+    if ctx.reviewer_model == "none" {
+        return String::new();
+    }
     if ctx.reviewer_model != "latest-sol" {
         return ctx.reviewer_model.clone();
+    }
+    if ctx.reviewer_harness != "codex" {
+        return String::new(); // "latest-sol" is a Codex notion; another program names its model in REVIEWER_CMD
     }
     let re = Regex::new(r"^gpt-([0-9]+(?:\.[0-9]+)*)-sol$").unwrap();
     let cache: serde_json::Value = std::fs::read_to_string(home().join(".codex/models_cache.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
@@ -353,8 +358,8 @@ This saves the report and notifies your Boss. A report is data, not permission t
         }
         argv.extend(["--name", n, "--cwd", &wts, "env"]);
         argv.extend(envs.iter().map(|s| s.as_str()));
-        argv.extend(refs(&ctx.worker_cmd));
-        argv.push(&prompt);
+        let command = crate::config::agent_argv(&ctx.worker_cmd, &[("prompt", &prompt)], &[&prompt]);
+        argv.extend(refs(&command));
         let t = run(&argv).ok().and_then(|o| serde_json::from_str::<serde_json::Value>(&o.out).ok()).map(|v| text(&v, "address")).unwrap_or_default();
         if t.is_empty() {
             let _ = std::fs::remove_file(ctx.sent_file(n));
@@ -462,7 +467,7 @@ pub fn review_ok(ctx: &Ctx, a: &[String]) -> Res<i32> {
 }
 
 /// Run by the worker in its own worktree (the branch defaults to the worktree's).
-/// Starts a NEW Codex reviewer (REVIEWER_CMD + the newest sol model) in the worktree, in a pane right of
+/// Starts a NEW reviewer (REVIEWER_CMD; for Codex with the newest sol model) in the worktree, in a pane right of
 /// the worker; a previous reviewer of this branch is closed and the new one takes its pane.
 /// Only for a HEAD the Boss allowed with `review-ok`, and only once per allowance.
 /// Report: <reviews>/review-<branch>.md (the previous one is kept as review-<branch>.<sha>.md).
@@ -534,12 +539,16 @@ pub fn review(ctx: &Ctx, a: &[String]) -> Res<i32> {
     let envs = [format!("FB_PROJ={}", ctx.proj), format!("FB_REPO={}", ctx.repo.display()), format!("FB_TASK_HOME={}", ctx.task_home.display())];
     let mut argv = vec!["hc", "run", "--bg", "--parent", &w, "--outlive-parent", "--keep", "--label", "leha.role=reviewer", "--label", &label_branch, "--name", &name, "--cwd", &wts, "env"];
     argv.extend(envs.iter().map(|s| s.as_str()));
-    argv.extend(refs(&ctx.reviewer_cmd));
-    if model == "none" {
-        argv.push(&prompt); // not Codex: REVIEWER_CMD is complete, it only gets the prompt
-    } else {
-        argv.extend(["-m", &model, "--add-dir", &reviews, &prompt]);
-    }
+    // What each program needs to get the prompt, the model and write access to the report folder.
+    let tail: Vec<&str> = match ctx.reviewer_harness.as_str() {
+        "codex" => vec!["-m", &model, "--add-dir", &reviews, &prompt],
+        // Claude's --add-dir takes several values, so it goes after the prompt.
+        "claude" if model.is_empty() => vec![&prompt, "--add-dir", &reviews],
+        "claude" => vec!["--model", &model, &prompt, "--add-dir", &reviews],
+        _ => vec![&prompt], // any other program: REVIEWER_CMD is complete
+    };
+    let command = crate::config::agent_argv(&ctx.reviewer_cmd, &[("prompt", &prompt), ("model", &model), ("reviews", &reviews)], &tail);
+    argv.extend(refs(&command));
     let t = run(&argv).ok().and_then(|o| serde_json::from_str::<serde_json::Value>(&o.out).ok()).map(|v| text(&v, "address")).unwrap_or_default();
     if t.is_empty() {
         let _ = std::fs::remove_file(ctx.sent_file(&name));
@@ -560,7 +569,8 @@ pub fn review(ctx: &Ctx, a: &[String]) -> Res<i32> {
     }
     // Codex asks to trust the new worktree (and remembers the answer in ~/.codex/config.toml)
     accept_trust(&t);
-    println!("{b}@{head} -> {name} ({t}, {model}, round {rounds}), report {reports}");
+    let who = if model.is_empty() { ctx.reviewer_harness.clone() } else { format!("{} {model}", ctx.reviewer_harness) };
+    println!("{b}@{head} -> {name} ({t}, {who}, round {rounds}), report {reports}");
     println!("next: `leha-loop wait-review` in the background (not babysit: Codex may stay \"working\" after its report), then read the report");
     Ok(0)
 }
@@ -626,8 +636,37 @@ fn merger_ready(ctx: &Ctx) -> Res<String> {
 /// Hand an approved branch to the merger, with a fresh merger context.
 /// Refuses unless the verdict is APPROVED for the current HEAD. The merger replies MERGED <hash> or NOT MERGED — <reason>.
 /// A slice (task add --into <feature>) is merged into its feature branch, in that feature's integration worktree.
+/// Waits for a merge the merger was just asked to do. Git decides: MERGED once `tip` is in `base`,
+/// NOT MERGED once the merger has stopped without that.
+fn wait_merged(ctx: &Ctx, m: &str, what: &str, tip: &str, base: &str) -> i32 {
+    let mut idle = 0;
+    for i in 0..1440 {
+        if git_ok(&ctx.repo, &["merge-base", "--is-ancestor", tip, base]) {
+            println!("MERGED: {what} is in {base} ({})", short(ctx, base));
+            return 0;
+        }
+        if !live(m) {
+            println!("NOT MERGED — {m} is not live (leha-loop team-up)");
+            return 1;
+        }
+        idle = if i > 1 && status(m) != "working" { idle + 1 } else { 0 };
+        if idle >= 3 {
+            let screen = hc_read(m, 0);
+            let said = screen.lines().rev().find(|l| l.contains("NOT MERGED")).map(|l| l.trim().to_string());
+            println!("{}", said.unwrap_or_else(|| format!("NOT MERGED — {m} stopped without merging {what}; read its screen: hc read {m}")));
+            return 1;
+        }
+        sleep(5);
+    }
+    println!("NOT MERGED — still waiting after 2 hours; look at {m}");
+    1
+}
+
 pub fn merge(ctx: &Ctx, a: &[String]) -> Res<i32> {
-    let b = arg(a, 0, "merge <branch>")?;
+    let wait = a.iter().any(|x| x == "--wait");
+    let a: Vec<String> = a.iter().filter(|x| *x != "--wait").cloned().collect();
+    let a = &a[..];
+    let b = arg(a, 0, "merge [--wait] <branch>")?;
     let (code, line) = verdict(ctx, b)?;
     if code != 0 {
         bail!("not merging {b}: {line}");
@@ -643,7 +682,32 @@ pub fn merge(ctx: &Ctx, a: &[String]) -> Res<i32> {
     reset(&m, &ctx.merger_reset);
     send_text(ctx, &m, &format!("{rules}\n\nCommand: merge {b} into {base} in {twt} (approved HEAD {}).", short(ctx, b)))?;
     sset(ctx, b, &[("phase", "merging")])?;
-    println!("{b} -> {m}; watch it with `leha-loop babysit {m}`");
+    if wait {
+        let tip = commit(&ctx.repo, b);
+        return Ok(wait_merged(ctx, &m, b, &tip, &base));
+    }
+    println!("{b} -> {m}; watch it with `leha-loop babysit {m}`, or use `leha-loop merge --wait` to get MERGED / NOT MERGED");
+    Ok(0)
+}
+
+/// Stops the standing team (merger, dev server). Workers are not touched: they have cleanup-worker.
+pub fn team_down(ctx: &Ctx, a: &[String]) -> Res<i32> {
+    let force = a.iter().any(|x| x == "--force");
+    let m = ctx.merger();
+    if live(&m) && status(&m) == "working" && !force {
+        bail!("{m} is working (a merge may be running): wait for it, or pass --force");
+    }
+    for name in [m.as_str(), ctx.dev_name.as_str()] {
+        if hc_get(name).is_none() {
+            println!("{name}: not there");
+            continue;
+        }
+        quiet(&["hc", "kill", name]);
+        quiet(&["hc", "rm", name]);
+        let _ = std::fs::remove_file(ctx.sent_file(name));
+        println!("{name}: stopped and removed");
+    }
+    println!("`leha-loop team-up` starts them again; `leha-loop watch --stop` stops the watchdog");
     Ok(0)
 }
 
@@ -660,7 +724,10 @@ pub fn merge(ctx: &Ctx, a: &[String]) -> Res<i32> {
 ///                              merged into BASE; --abandon (only after the user agreed) throws an unmerged
 ///                              feature away. Clean up its slices first.
 pub fn feature(ctx: &Ctx, a: &[String]) -> Res<i32> {
-    let usage = "feature add|check|merge <feature> | list | cleanup [--abandon] <feature>";
+    let usage = "feature add|check <feature> | merge [--wait] <feature> | list | cleanup [--abandon] <feature>";
+    let wait = a.iter().any(|x| x == "--wait");
+    let a: Vec<String> = a.iter().filter(|x| *x != "--wait").cloned().collect();
+    let a = &a[..];
     let reg = Reg::new(ctx)?;
     match arg(a, 0, usage)? {
         "add" => {
@@ -723,7 +790,11 @@ pub fn feature(ctx: &Ctx, a: &[String]) -> Res<i32> {
             let rules = render(ctx, "merger.md", &[])?;
             reset(&m, &ctx.merger_reset);
             send_text(ctx, &m, &format!("{rules}\n\nCommand: merge feature {f} into {} in {} (integration worktree {}, tip {}).", ctx.base, ctx.repo.display(), feature_get(ctx, f, "wt"), short(ctx, f)))?;
-            println!("{f} -> {m}; watch it with `leha-loop babysit {m}`");
+            if wait {
+                let tip = commit(&ctx.repo, f);
+                return Ok(wait_merged(ctx, &m, &format!("feature {f}"), &tip, &ctx.base));
+            }
+            println!("{f} -> {m}; watch it with `leha-loop babysit {m}`, or use `leha-loop feature merge --wait` to get MERGED / NOT MERGED");
         }
         "cleanup" => {
             let abandon = a.get(1).is_some_and(|x| x == "--abandon");
@@ -883,8 +954,8 @@ pub fn team_up(ctx: &Ctx, _: &[String]) -> Res<i32> {
     let envs = [format!("FB_PROJ={}", ctx.proj), format!("FB_REPO={}", ctx.repo.display()), format!("FB_TASK_HOME={}", ctx.task_home.display())];
     let mut command = vec!["env"];
     command.extend(envs.iter().map(|s| s.as_str()));
-    command.extend(refs(&ctx.merger_cmd));
-    command.push(&rules);
+    let agent = crate::config::agent_argv(&ctx.merger_cmd, &[("prompt", &rules)], &[&rules]);
+    command.extend(refs(&agent));
     let merger = start(ctx, &name, &command, &space)?;
     if fresh {
         accept_trust(&merger); // Claude Code may ask to trust the main checkout folder
@@ -941,6 +1012,7 @@ pub fn status_cmd(ctx: &Ctx, _: &[String]) -> Res<i32> {
     let conf = ctx.conf.as_ref().map(|c| show(c)).unwrap_or_else(|| "none — see config.example.env".into());
     println!("Project: {} ({}), base {}, config: {conf}", ctx.proj, ctx.repo.display(), ctx.base);
     println!("Notes: {}", if ctx.notes_file.is_file() { show(&ctx.notes_file) } else { "none".into() });
+    println!("Agents: worker {} ({}), reviewer {} ({}), merger {} ({})", ctx.worker_harness, ctx.worker_cmd.join(" "), ctx.reviewer_harness, ctx.reviewer_cmd.join(" "), ctx.merger_harness, ctx.merger_cmd.join(" "));
     println!("Slicing: {} (SLICE_DEPTH, MAX_SLICE_LINES in the config)", ctx.slicing());
     println!("\n== Project terminals");
     let ls: serde_json::Value = run(&["hc", "ls"]).ok().and_then(|o| serde_json::from_str(&o.out).ok()).unwrap_or_default();
@@ -1168,6 +1240,24 @@ fn problems(ctx: &Ctx, mins: u64) -> Vec<(String, String)> {
 /// an agent "working" with a screen that has not changed for 3 checks in a row.
 pub fn watch(ctx: &Ctx, a: &[String]) -> Res<i32> {
     let once = a.first().is_some_and(|x| x == "--once");
+    let pid_file = ctx.state.join("watch.pid");
+    if a.first().is_some_and(|x| x == "--stop") {
+        let pid = std::fs::read_to_string(&pid_file).unwrap_or_default().trim().to_string();
+        // Only a process that is really this watchdog is stopped: the pid may have been reused.
+        let is_watch = !pid.is_empty() && exec(&["ps", "-p", &pid, "-o", "args="], None, None).map(|o| o.out.contains("leha-loop") && o.out.contains("watch")).unwrap_or(false);
+        if is_watch {
+            quiet(&["kill", &pid]);
+            println!("watchdog stopped (pid {pid})");
+        } else {
+            println!("no watchdog is running for {}", ctx.proj);
+        }
+        let _ = std::fs::remove_file(&pid_file);
+        return Ok(0);
+    }
+    if !once {
+        std::fs::create_dir_all(&ctx.state)?;
+        std::fs::write(&pid_file, format!("{}\n", std::process::id()))?;
+    }
     let mins: u64 = a.first().and_then(|x| x.parse().ok()).unwrap_or(10);
     if once {
         let found = problems(ctx, mins);

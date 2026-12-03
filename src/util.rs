@@ -250,8 +250,11 @@ pub fn home() -> PathBuf {
 pub fn env(key: &str) -> Option<String> {
     std::env::var(key).ok().filter(|v| !v.is_empty())
 }
+/// Every wait in the tool goes through here. LEHA_LOOP_TEST_FAST (tests only) turns seconds into
+/// milliseconds, so the waiting loops of babysit, watch, wait-review and merge --wait can be tested.
 pub fn sleep(secs: u64) {
-    std::thread::sleep(std::time::Duration::from_secs(secs));
+    let unit = if env("LEHA_LOOP_TEST_FAST").is_some() { 1 } else { 1000 };
+    std::thread::sleep(std::time::Duration::from_millis(secs * unit));
 }
 pub fn p(s: &str) -> &Path {
     Path::new(s)

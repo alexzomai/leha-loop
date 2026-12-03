@@ -13,8 +13,9 @@ const HELP: &str = "leha-loop — feature boss tools (run inside the project's g
 Team
   status                                  config, terminals, branches, tasks, features, worktrees
   team-up                                 start the merger and the dev server (safe to rerun)
+  team-down                               stop the merger and the dev server
   restart-dev                             restart the dev server in place
-  watch [minutes] | --once                watchdog: exits on a problem it has not reported yet
+  watch [minutes] | --once | --stop       watchdog: exits on a problem it has not reported yet
   babysit <terminal> [lines]              wait for an agent's turn; exit 2 when it is blocked
   send <terminal> <text>                  message an agent so babysit waits for the reply
 
@@ -29,7 +30,7 @@ Review and merge
   review [branch]                         worker: start a fresh reviewer beside itself
   wait-review [branch]                    worker: wait for the verdict
   verdict <branch>                        APPROVED (0) / STALE (3) / CHANGES (4) / NONE (5)
-  merge <branch>                          hand an approved branch to the merger
+  merge [--wait] <branch>                 hand an approved branch to the merger; --wait: until MERGED / NOT MERGED
   cleanup-worker [--abandon] <branch> <name>
 
 Instructions
@@ -92,6 +93,7 @@ fn main() {
     let result = config::load().and_then(|ctx| match cmd {
         "status" => cmds::status_cmd(&ctx, rest),
         "team-up" => cmds::team_up(&ctx, rest),
+        "team-down" => cmds::team_down(&ctx, rest),
         "restart-dev" => cmds::restart_dev(&ctx, rest),
         "watch" => cmds::watch(&ctx, rest),
         "babysit" => cmds::babysit(&ctx, rest),

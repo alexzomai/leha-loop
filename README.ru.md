@@ -131,7 +131,8 @@ cd /path/to/big-project && leha-loop install-skill           # роль босс
 | `PREFIX` | `myproj-` | префикс имён терминалов |
 | `WORKER_CMD` | `(claude --model claude-opus-5-5 --permission-mode auto)` | как запускаются воркеры |
 | `MERGER_CMD` | в том же виде | как запускается мержер |
-| `REVIEWER_CMD` / `REVIEWER_MODEL` | `(codex …)` / `latest-sol` | как запускаются ревьюеры; `REVIEWER_MODEL=none` — ревьюер не Codex |
+| `REVIEWER_CMD` / `REVIEWER_MODEL` | `(codex …)` / `latest-sol` | как запускаются ревьюеры |
+| `WORKER_HARNESS` / `MERGER_HARNESS` / `REVIEWER_HARNESS` | `claude`, `codex`, `other` | какую программу-агента запускает команда, если по имени этого не видно (скрипт-обёртка). Подходит любая программа: поставьте `{prompt}` в команде там, где она принимает промпт |
 | `MAX_REVIEW_ROUNDS` | `3` | кругов ревью до вопроса вам |
 | `SLICE_DEPTH` | `normal` | насколько мелко босс режет фичу: `off` (одна ветка), `coarse` (2–3 среза), `normal`, `fine` (одно поведение на срез) |
 | `MAX_SLICE_LINES` | `400` | переопределяет лимит размера для выбранной глубины: число изменённых строк в ветке, после которого босс получает предупреждение |
@@ -165,7 +166,8 @@ cd /path/to/big-project && leha-loop install-skill           # роль босс
 | `leha-loop review-ok <ветка>` | босс | разрешает ревью ровно текущего HEAD |
 | `leha-loop review` | воркер | запускает нового ревьюера рядом с собой |
 | `leha-loop verdict <ветка>` | босс | `APPROVED` / `STALE` / `NONE` для текущего HEAD |
-| `leha-loop merge <ветка>` | босс | передаёт одобренную ветку мержеру |
+| `leha-loop merge [--wait] <ветка>` | босс | передаёт одобренную ветку мержеру; с `--wait` заканчивается строкой `MERGED` или `NOT MERGED` |
+| `leha-loop team-down` / `watch --stop` | босс | останавливает мержера и dev-сервер / сторожа, когда работа закончена |
 | `leha-loop restart-dev` | босс | перезапускает dev-сервер на месте |
 | `leha-loop cleanup-worker <ветка> <имя>` | босс | убирает воркера, ревьюера, пространство, worktree и ветку |
 | `leha-loop playbook [boss\|tasks\|config]` | любой | печатает плейбук босса, контракт задач или шаблон конфига |
@@ -185,7 +187,7 @@ cd /path/to/big-project && leha-loop install-skill           # роль босс
 <details>
 <summary><b>Почему ревью делает Codex, а не ещё один Claude?</b></summary>
 
-Другая модель ловит другие ошибки, а новый ревьюер на каждый круг не помнит, как защищал прежний код. Хотите иначе — поменяйте `REVIEWER_CMD` (для ревьюера не на Codex задайте `REVIEWER_MODEL=none`).
+Другая модель ловит другие ошибки, а новый ревьюер на каждый круг не помнит, как защищал прежний код. Хотите иначе — поменяйте `REVIEWER_CMD`: ревьюером, воркером и мержером может быть любая программа-агент.
 </details>
 
 <details>

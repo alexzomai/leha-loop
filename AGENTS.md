@@ -11,7 +11,7 @@ python3 tests/test_cli.py    # end-to-end: the built binary against temporary gi
 cargo clippy --all-targets   # must stay free of warnings
 ```
 
-Run all four before you report a change as done. One test: `python3 tests/test_cli.py TaskTests.test_native_launch_and_metadata`. The end-to-end tests never start agents and never touch a real project or the real Herdr core. To try a change against real agents, use the Docker sandbox below, never the user's running team.
+Run all four before you report a change as done. The waiting commands (`babysit`, `watch`, `wait-review`, `merge --wait`) are tested with `LEHA_LOOP_TEST_FAST=1`, which turns every `util::sleep` second into a millisecond: wait only through `util::sleep`, and give the fake `hc` in `tests/test_cli.py` the screen, status or `after_send` reaction a new case needs. One test: `python3 tests/test_cli.py TaskTests.test_native_launch_and_metadata`. The end-to-end tests never start agents and never touch a real project or the real Herdr core. To try a change against real agents, use the Docker sandbox below, never the user's running team.
 
 ## Try it with real agents, in a container
 
@@ -19,6 +19,8 @@ The end-to-end tests prove the gates; they cannot show whether an agent that has
 
 ```sh
 tests/docker/run.sh up             # Ubuntu container, its own herdr-core, `cargo install` of this checkout, a copy of tests/docker/toy
+                                   # LEHA_INSTALL=git tests/docker/run.sh up installs the pushed version from GitHub instead
+tests/docker/run.sh skills         # the skill is offered in the toy project and not in a second one
 tests/docker/run.sh boss           # a Claude Boss gets tests/docker/request.md and works alone
 tests/docker/run.sh screen boss    # its screen; `screen toy-merger`, `screen <worker>` for the others
 tests/docker/run.sh sh leha-loop status
@@ -50,6 +52,7 @@ tests/docker/run.sh down           # remove the container and its home
 
 ## Rules that are easy to break
 
+- **Every new feature comes with its tests, in the same change.** A new command, flag, config key, exit code or refusal gets an end-to-end test in `tests/test_cli.py` before the change is reported as done: the normal path, every refusal, and every exit code it can return. A bug fix gets a test that fails without the fix. Do not leave tests for a later change.
 - **The readers are agents.** A command's output and errors are an agent's only view of what happened. An error says what is wrong and what to do next, and names the exact command. Keep one line per fact; keep JSON output for `task` and `feature list`.
 - **Help is part of the interface.** A new command or flag, a changed exit code or a changed refusal goes into `src/help.rs` and, if the Boss or a worker needs it, into `roles/boss.md`, `TASKS.md` or a role template in the same change. `test_every_command_explains_itself` lists the commands that must have help.
 - **Exit codes are a contract.** `verdict` 0/3/4/5, `babysit` 0/1/2, `wait-review` 0/1/2, `review-ok` 3, unknown command 2, everything else 1 on failure. The roles and the playbook rely on them.

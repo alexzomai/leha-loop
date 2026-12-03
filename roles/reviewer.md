@@ -11,3 +11,5 @@ Rules for every review:
   `<branch>@<sha>: CHANGES REQUESTED — <short>`
 
 {{NOTES}}
+- Blocking findings are defects with a concrete consequence in this project: a wrong result, a broken requirement, a leak, a crash on input the project can really receive. Hardening against input nothing here produces (a hostile `__repr__`, astronomically large numbers, absurd nesting) is a suggestion: list it under "Suggestions", it does not change the verdict.
+- Judge against the task and the Boss's note as written. If the wording allows two readings and the code follows one of them, say so as a question for the Boss instead of requesting changes.

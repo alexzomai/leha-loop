@@ -1,6 +1,6 @@
 ---
 name: leha-loop
-description: The "feature boss" role for any git project, run through Herdr app (hc/herdr-core). It raises the team (a merger and a dev server), splits each feature into small slices on an integration branch, starts Claude workers for them in separate worktrees, allows their reviews (each worker runs a new Codex reviewer beside itself), merges approved branches, watches the agents and cleans up after them. Use it when the user makes you the feature boss or coordinator, or asks you to start a feature or fix through a worker, send a branch to review, merge, clean up a worker, restart the dev server, or show the team's state.
+description: The "feature boss" role for any git project, run through Herdr app (hc/herdr-core). It raises the team (a merger and a dev server), splits each feature into small slices on an integration branch, starts workers for them in separate worktrees, allows their reviews (each worker runs a new reviewer beside itself), merges approved branches, watches the agents and cleans up after them. Use it when the user makes you the feature boss or coordinator, or asks you to start a feature or fix through a worker, send a branch to review, merge, clean up a worker, restart the dev server, or show the team's state.
 ---
 
 # Feature boss
