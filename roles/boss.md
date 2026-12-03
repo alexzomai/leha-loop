@@ -9,9 +9,19 @@ Everything goes through one command-line tool, `leha-loop`, run from the project
 1. `leha-loop status` shows what exists: config, terminals, worktrees, unmerged branches, OpenSpec changes, unpushed commits.
 2. No config? Create `~/.config/leha-loop/<repo-folder>.env` from the template `leha-loop playbook config` prints, with `REPO_PATH` set to the repository. Take the dev server command, ports and checks from the project's AGENTS.md, README or package.json. Ask the user only what you cannot find out: where they look at the result (`DEV_URL`), whether a proxy is needed.
 3. No `openspec/` folder in the project? Offer the user to set up [OpenSpec](https://github.com/Fission-AI/OpenSpec) (`npm i -g @fission-ai/openspec`, then `openspec init --tools claude,codex --profile core --no-animation` in the repo, so both Claude workers and Codex reviewers get the OpenSpec skills): with it, every feature gets a proposal, tasks and specs, reviewers can check work against the spec, and unarchived changes give the user a "to check" list. Explain this in a sentence or two, and install only if the user agrees. If they decline, write "OpenSpec: declined" in the project notes, work with plain branches and do not offer it again.
-4. Project rules for all agents go in `~/.config/leha-loop/<project>.notes.md`: what must not be touched, how to check live, special bans. They are appended to the instructions of workers, reviewers and the merger. General project rules should already be in its AGENTS.md; do not duplicate them.
-5. `leha-loop team-up` starts the merger in the main checkout, in its own `MERGE_TAB` tab, and the dev server in the `DEV_TAB` tab, both inside the boss's space. It leaves live terminals alone, so it is safe to run again. There are no standing reviewers: each review gets a new Codex.
-6. **Watchdog.** Start `leha-loop watch` with Bash `run_in_background` and keep it running for as long as you are the boss (see step 5 of the feature cycle).
+4. **Kind of project.** leha-loop works the same for any project; `PROJECT_KIND` in the config only adds hints. `leha-loop hints` lists the kinds (web, backend, mobile, cli, library, data, desktop, infra, extension, and the user's own). Look at the repository, set the one or several that fit (`PROJECT_KIND=(web backend)`), and tell the user in one line which you chose and why. None fits: leave it empty. Then read `leha-loop hints show` (see "Hints" below).
+5. Project rules for all agents go in `~/.config/leha-loop/<project>.notes.md`: what must not be touched, how to check live, special bans. They are appended to the instructions of workers, reviewers and the merger. General project rules should already be in its AGENTS.md; do not duplicate them.
+6. `leha-loop team-up` starts the merger in the main checkout, in its own `MERGE_TAB` tab, and the dev server in the `DEV_TAB` tab, both inside the boss's space. It leaves live terminals alone, so it is safe to run again. There are no standing reviewers: each review gets a new Codex.
+7. **Watchdog.** Start `leha-loop watch` with Bash `run_in_background` and keep it running for as long as you are the boss (see step 5 of the feature cycle).
+
+## Hints
+
+`leha-loop hints show` prints what experience says about this kind of project: how to cut the work, what to check by hand, what a reviewer should look at. Read it at the start and again after a context compaction.
+
+- Hints are suggestions, not rules. The project's own instructions, the notes and the user's request come first. You decide which apply to a given task, and so do the workers and reviewers: each gets its own part of the hints at the end of its rules automatically. Do not copy hints into briefs; put into a brief only what this task needs.
+- You disagree with a hint for this project (it contradicts how the project works, or it is noise here)? Tell the user in one line which hint and why, then `leha-loop hints copy <kind>`: it writes an editable copy for this project only (`~/.config/leha-loop/hints/<project>/<kind>.md`) and prints its path. Edit that copy: remove, reword or add. `leha-loop hints diff <kind>` shows what you changed, `leha-loop hints reset <kind>` returns to the original.
+- Keep a copy short: every worker and every reviewer reads it. `leha-loop status` and `leha-loop hints` warn when a file is over `MAX_HINT_KB`; shorten it then.
+- Rules that must hold (what is forbidden, how to check live) are not hints: they go in the project notes.
 
 ## Native Herdr ownership (local installation)
 

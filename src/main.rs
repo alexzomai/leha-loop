@@ -2,6 +2,7 @@
 mod cmds;
 mod config;
 mod help;
+mod hints;
 mod layout;
 mod roles;
 mod state;
@@ -34,6 +35,7 @@ Review and merge
   cleanup-worker [--abandon] <branch> <name>
 
 Instructions
+  hints [list] | show [kind...] | copy|diff|reset <kind>   hints by kind of project (PROJECT_KIND), and this project's own copies
   playbook [boss|tasks|config]            the Boss's playbook, the task contract, the config template
   install-skill [project|claude|agents|DIR]  offer the boss role in this project (default) or wider
   roles [name]                            list the built-in role templates, or print one
@@ -45,7 +47,25 @@ Other
 Errors go to stderr as `leha-loop: <what is wrong and what to do>`; exit code 1 unless the command's help says otherwise, 2 for an unknown command.
 Config: ~/.config/leha-loop/<repo-folder>.env (template: leha-loop playbook config).";
 
+/// `leha-loop status | head` closes our stdout early. Rust ignores SIGPIPE by default, so the next
+/// println! would panic with a backtrace; with the default action the process just ends, like any
+/// other command-line tool.
+#[cfg(unix)]
+fn quiet_broken_pipe() {
+    unsafe extern "C" {
+        fn signal(signum: i32, handler: usize) -> usize;
+    }
+    const SIGPIPE: i32 = 13;
+    const SIG_DFL: usize = 0;
+    unsafe {
+        signal(SIGPIPE, SIG_DFL);
+    }
+}
+#[cfg(not(unix))]
+fn quiet_broken_pipe() {}
+
 fn main() {
+    quiet_broken_pipe();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let Some(cmd) = args.first().map(|s| s.as_str()) else {
         println!("{HELP}");
@@ -92,6 +112,7 @@ fn main() {
     }
     let result = config::load().and_then(|ctx| match cmd {
         "status" => cmds::status_cmd(&ctx, rest),
+        "hints" => hints::main(&ctx, rest),
         "team-up" => cmds::team_up(&ctx, rest),
         "team-down" => cmds::team_down(&ctx, rest),
         "restart-dev" => cmds::restart_dev(&ctx, rest),

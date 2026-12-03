@@ -4,7 +4,8 @@
 pub fn of(cmd: &str) -> Option<&'static str> {
     Some(match cmd {
         "status" => "leha-loop status
-Boss. Read-only summary: config, which program plays each role (`Agents:`), the project's slicing depth, project terminals, branches in work with their verdicts, durable tasks,
+Boss. Read-only summary: config, which program plays each role (`Agents:`), the kind of project and its
+hints (`Kind:`), the project's slicing depth, project terminals, branches in work with their verdicts, durable tasks,
 features and slices, worktrees, branches not merged into BASE, OpenSpec changes, unpushed commits.
 Use it after a restart or context compaction instead of relying on memory.",
         "team-up" => "leha-loop team-up
@@ -41,6 +42,7 @@ Boss. A feature too big for one review is built as small slices on an integratio
   add      branch <feature> from BASE in its own worktree (COPY and WT_SETUP applied). No agent works there:
            slices (`task add --into <feature>`) fork from it and the merger merges them back into it.
   list     JSON: every feature, its slices with state and size, and READY / NOT READY with the reason.
+           `worktree` is null once the integration worktree is gone (after cleanup).
   check    prints `READY — …` (exit 0) or `NOT READY — <reason>` (exit 1). Ready means: at least one merged
            slice, none unfinished, clean integration worktree.
   merge    sends a READY feature to the merger: <feature> -> BASE. No second review of the whole diff.
@@ -141,6 +143,23 @@ the agent to run `leha-loop playbook`:
   DIR      any other skills directory, e.g. <repository>/.agents/skills/leha-loop
 --remove takes the skill away again. Replaces an older leha-loop skill; refuses a foreign SKILL.md
 unless --force. Safe to rerun.",
+        "hints" => "leha-loop hints [list]
+leha-loop hints show [kind...]
+leha-loop hints copy <kind>
+leha-loop hints diff <kind>
+leha-loop hints reset <kind>
+Boss. Hints by kind of project: suggestions about building, checking and reviewing a web app, a CLI,
+a library and so on. They never make a command refuse. PROJECT_KIND in the config names the project's
+kinds; a worker and a reviewer then get their own part at the end of their rules.
+  list   the project's kinds with size and source, a warning for a file over MAX_HINT_KB, the other kinds
+  show   the full text for the project's kinds, or for the kinds named
+  copy   writes an editable copy for this project only: ~/.config/leha-loop/hints/<project>/<kind>.md
+  diff   what the project's copy changes
+  reset  removes the project's copy
+A kind's text is the project's copy, else ~/.config/leha-loop/hints/<kind>.md (your own, for every
+project; also how a new kind is added), else the text built into the program.
+A file with `## Boss`, `## Worker`, `## Reviewer` sections gives each role its section; without them
+the whole file goes to everyone.",
         "roles" => "leha-loop roles [name]
 Lists the built-in role templates, or prints one (`leha-loop roles worker` or `worker.md`). To change a role for every project, save an edited
 copy under the same name in ~/.config/leha-loop/roles/ (or $LEHA_LOOP_ROLES). For one project, use

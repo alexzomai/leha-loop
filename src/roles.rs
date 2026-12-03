@@ -1,4 +1,5 @@
-//! Role templates: `{{VAR}}` placeholders, `{{NOTES}}` for the project notes.
+//! Role templates: `{{VAR}}` placeholders, `{{NOTES}}` for the project notes, `{{HINTS}}` for the hints
+//! of the project's kind (worker and reviewer only; see hints.rs).
 //! The built-in texts are compiled in; a file with the same name in `$LEHA_LOOP_ROLES` or
 //! `~/.config/leha-loop/roles/` replaces one for every project.
 use crate::bail;
@@ -105,9 +106,14 @@ fn template(name: &str) -> Res<String> {
 pub fn render(ctx: &Ctx, name: &str, vars: &[(&str, &str)]) -> Res<String> {
     let notes = std::fs::read_to_string(&ctx.notes_file).unwrap_or_default();
     let (repo, cli) = (show(&ctx.repo), ctx.exe.clone());
+    let hints = match name {
+        "worker.md" => crate::hints::for_role(ctx, "worker"),
+        "reviewer.md" => crate::hints::for_role(ctx, "reviewer"),
+        _ => String::new(),
+    };
     let mut all: Vec<(&str, &str)> = vec![
         ("PROJ", &ctx.proj), ("REPO", &repo), ("BASE", &ctx.base), ("TARGET_WT", &repo),
-        ("DEV_PORT", &ctx.dev_port), ("CLI", &cli), ("NOTES", notes.trim_end()),
+        ("DEV_PORT", &ctx.dev_port), ("CLI", &cli), ("NOTES", notes.trim_end()), ("HINTS", &hints),
     ];
     all.extend_from_slice(vars); // later entries win
     let value = |k: &str| all.iter().rev().find(|(n, _)| *n == k).map(|(_, v)| *v);

@@ -911,7 +911,7 @@ impl<'a> Reg<'a> {
                 Err(e) => format!("NOT READY — {}", e.msg),
             };
             let slices: Vec<Value> = self.slices(&data, &name).iter().map(|t| pick(t, &["id", "branch", "state", "depends_on", "size"])).collect();
-            result.push(json!({"feature": name, "phase": f["phase"], "base": f["base"], "worktree": f["wt"], "merge": if open { json!(merge) } else { Value::Null }, "slices": slices}));
+            result.push(json!({"feature": name, "phase": f["phase"], "base": f["base"], "worktree": if f["wt"].as_str().is_some_and(|w| Path::new(w).is_dir()) { f["wt"].clone() } else { Value::Null }, "merge": if open { json!(merge) } else { Value::Null }, "slices": slices}));
         }
         Ok(json!(result))
     }

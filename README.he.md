@@ -50,6 +50,7 @@
 
 - **רישום משימות ותור עמידים.** מזהים קבועים, עותקי בריף, בעלות מפורשת על קבצים, תלויות ומגבלת מקביליות. משימות תלויות משתחררות רק אחרי שהעבודה שנסקרה באמת מוזגה והתקבלה על ידי הבוס. פקודת דיווח אחת שומרת את תוצאת העובד ומודיעה לבעלים הרשום; שחזור מתחיל בבדיקה בלבד ולעולם לא משכפל עובדים חיים. החוזה נמצא ב-[TASKS.md](TASKS.md).
 - **פרוסות קטנות במקום ענף אחד גדול.** פיצ'ר מקבל ענף אינטגרציה (`leha-loop feature add`) ונבנה בפרוסות קטנות (`leha-loop task add --into`), לכל אחת עובד, סקירה ומיזוג משלה. פרוסות בלתי תלויות רצות במקביל; הפיצ'ר מגיע ל-`BASE` פעם אחת, כשכל הפרוסות בפנים. עומק החיתוך נקבע לכל פרויקט (`SLICE_DEPTH`), וענף שחורג מ-`MAX_SLICE_LINES` מסומן לבוס.
+- **כל סוג פרויקט, עם רמזים לסוג שלכם.** הלולאה זהה לאפליקציית ווב, ל-CLI או ל-pipeline של נתונים. `PROJECT_KIND` מוסיף רמזים לסוג הזה: מה לבדוק בטלפון ובדסקטופ, איך לחתוך את העבודה, על מה הסוקר צריך להסתכל. אלה הצעות — הסוכנים מחליטים מה מתאים. הבוס יכול לא להסכים עם רמז, לומר לכם ולערוך עותק לפרויקט הזה (`leha-loop hints`).
 - **עובדים במקביל.** `leha-loop mkworker` יוצר worktree, מעתיק קבצים שב-gitignore (`node_modules`, `.env.local`), מריץ הכנה, מקצה פורט פנוי ופותח את העובד במרחב Herdr משלו.
 - **סקירה במודל אחר.** כל סקירה מקבלת סוקר Codex חדש בחלונית ליד העובד. העובד קורא את ההכרעה ומתקן את הממצאים בעצמו.
 - **הכרעה צמודה לקומיט.** `leha-loop verdict` מחזיר `APPROVED`, `STALE` (הבסיס שינה את אותם קבצים) או `NONE`, ו-`leha-loop merge` מסרב לכל דבר מלבד `APPROVED` עבור ה-HEAD הנוכחי.
@@ -142,6 +143,8 @@ cd /path/to/big-project && leha-loop install-skill           # the boss role, in
 | `MAX_REVIEW_ROUNDS` | `3` | סבבי סקירה לפני שהבוס שואל אתכם |
 | `SLICE_DEPTH` | `normal` | כמה דק הבוס פורס פיצ'ר: `off` (ענף אחד), `coarse` (2–3 פרוסות), `normal`, `fine` (התנהגות אחת לפרוסה) |
 | `MAX_SLICE_LINES` | `400` | עוקף את מגבלת הגודל של העומק שנבחר: מספר השורות ששונו בענף שמעליו הבוס מקבל אזהרה |
+| `PROJECT_KIND` | `(web backend)` | סוגי הפרויקט שהסוכנים מקבלים את הרמזים שלהם: `web`, `backend`, `mobile`, `cli`, `library`, `data`, `desktop`, `infra`, `extension`, או סוג משלכם. ריק: בלי רמזים |
+| `MAX_HINT_KB` | `4` | קובץ רמזים גדול מזה מקבל אזהרה |
 | `MAX_PARALLEL_WORKERS` | `3` | מספר המשימות הפתוחות בו-זמנית; גם התנגשות בבעלות על קבצים מעמידה משימות בתור |
 | `FB_TASK_HOME` | `~/.local/share/leha-loop/<project>` | הרישום, עותקי הבריפים, הדוחות ואישורי המסירה |
 | `DEV_CMD` / `DEV_PORT` / `DEV_URL` | `(npm run dev -- -p 3000)` | שרת הפיתוח הראשי |
@@ -176,6 +179,7 @@ cd /path/to/big-project && leha-loop install-skill           # the boss role, in
 | `leha-loop team-down` / `watch --stop` | בוס | עוצר את הממזג ואת שרת הפיתוח / את כלב השמירה כשהעבודה הסתיימה |
 | `leha-loop restart-dev` | בוס | מפעיל מחדש את שרת הפיתוח במקומו |
 | `leha-loop cleanup-worker <branch> <name>` | בוס | מסיר עובד, סוקר, מרחב, worktree וענף |
+| `leha-loop hints [show\|copy\|diff\|reset]` | בוס | רמזים לפי סוג פרויקט, והעותקים הערוכים של הפרויקט הזה |
 | `leha-loop playbook [boss\|tasks\|config]` | כל אחד | מדפיס את מדריך הבוס, את חוזה המשימות או את תבנית ההגדרות |
 | `leha-loop install-skill [--remove] [target]` | אתם | מתקין או מסיר את ה-skill המצביע |
 | `leha-loop layout` | הכלי עצמו | קורא ועורך את פריסת Herdr, עם גיבויים |
@@ -249,6 +253,7 @@ leha-loop/
 ├── AGENTS.md             # for agents changing this repository: build, tests, code map
 ├── config.example.env    # per-project config template
 ├── roles/                # the boss's playbook and the other roles, compiled into the binary
+├── hints/                # hints by kind of project (web, cli, …), compiled into the binary
 ├── src/                  # the `leha-loop` CLI (Rust)
 ├── tests/test_cli.py     # end-to-end tests of the built binary against a fake hc
 └── tests/docker/         # the sandbox for trying it with real agents

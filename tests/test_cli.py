@@ -340,7 +340,9 @@ class TaskTests(unittest.TestCase):
         self.call('sber-client','w-sber-client',cmd='cleanup-worker');self.assertFalse(Path(t['worktree']).exists())
         self.call('cleanup','sber',cmd='feature',ok=False);self.assertTrue(wt.exists())
         self.git('-c','commit.gpgsign=false','merge','--no-ff','-m','feature','sber')
+        self.assertEqual(self.cli('list',cmd='feature')[0]['worktree'],str(wt))
         self.call('cleanup','sber',cmd='feature');self.assertFalse(wt.exists());self.assertEqual((self.repo/'a.txt').read_text(),'feature\n')
+        f=self.cli('list',cmd='feature')[0];self.assertEqual(f['phase'],'merged');self.assertIsNone(f['worktree'])  # no path to a folder that is gone
         self.call('add','--branch','late','--name','w-late','--brief',self.brief,'--owns','a.txt','--into','sber',ok=False)
     def test_slice_targets_are_validated(self):
         self.call('add','--branch','x','--name','w-x','--brief',self.brief,'--owns','a.txt','--into','missing',ok=False)
@@ -521,6 +523,58 @@ class TaskTests(unittest.TestCase):
             time.sleep(0.05)
         self.git('-c','commit.gpgsign=false','merge','--no-ff','-m','merge','feature');self.term('fixture-merger',status='idle',turn=3,screen='● MERGED abc1234 — checks: 31 tests OK\n')
         out,_=p.communicate(timeout=30);self.assertEqual(p.returncode,0,out);self.assertIn('MERGED: feature is in main',out);self.assertIn('merger: MERGED abc1234 — checks: 31 tests OK',out)
+    def test_project_kind_gives_each_role_its_hints_and_no_kind_gives_none(self):
+        self.launch(self.add('plain'));self.assertNotIn('Hints for this kind of project',self.calls('run')[0][-1])
+        self.assertIn('Kind: not set',self.call(cmd='status').stdout)
+        conf=self.home/'.config/leha-loop/fixture.env';conf.write_text(conf.read_text()+'PROJECT_KIND=(web cli)\n')
+        self.assertIn('Kind: web, cli',self.call(cmd='status').stdout)
+        t=self.launch(self.add('feature','b.txt'));prompt=self.calls('run')[1][-1]
+        self.assertIn('## Hints for this kind of project (web, cli)',prompt);self.assertIn('not rules',prompt);self.assertIn('you decide',prompt)
+        self.assertIn('a phone width (about 375 px)',prompt);self.assertIn('Exit code 0 only on success',prompt)   # worker hints of both kinds
+        self.assertNotIn('look for XSS',prompt);self.assertNotIn('Cut along the request path',prompt)             # not the reviewer's or the Boss's
+        self.assertLess(prompt.index('## Hints for this kind'),prompt.index('Fixture bounded task'))
+        self.change(t,file='b.txt');self.report_as(t,'ready_for_review');self.term(t['terminal'],status='idle');self.call('feature',cmd='review-ok');self.call('feature',cmd='review')
+        review=self.calls('run')[2][-1];self.assertIn('look for XSS',review);self.assertNotIn('a phone width (about 375 px)',review)
+        # a scalar with spaces works too; the config can turn the hints off again
+        conf.write_text(conf.read_text().replace('PROJECT_KIND=(web cli)','PROJECT_KIND="web  backend"'));self.assertIn('Kind: web, backend',self.call(cmd='status').stdout)
+    def test_unknown_kind_is_refused_and_a_kind_of_your_own_works(self):
+        conf=self.home/'.config/leha-loop/fixture.env';base=conf.read_text()
+        conf.write_text(base+'PROJECT_KIND=(web gamedev)\n');r=self.run_cmd('status');self.assertNotEqual(r.returncode,0)
+        self.assertIn('no hints for the kind "gamedev"',r.stderr);self.assertIn('web, backend, mobile, cli, library, data, desktop, infra, extension',r.stderr);self.assertIn('hints/gamedev.md',r.stderr)
+        conf.write_text(base+'PROJECT_KIND=(../../etc)\n');self.assertNotEqual(self.run_cmd('status').returncode,0)
+        own=self.home/'.config/leha-loop/hints';own.mkdir();(own/'gamedev.md').write_text('# gamedev — games\n\n- Keep the frame rate steady.\n')
+        conf.write_text(base+'PROJECT_KIND=(gamedev)\n');out=self.call(cmd='hints').stdout;self.assertIn('gamedev',out);self.assertIn('your own',out);self.assertIn('games',out)
+        t=self.launch(self.add());self.assertIn('### gamedev\n- Keep the frame rate steady.',self.calls('run')[0][-1])  # no role sections: the whole file
+    def test_boss_edits_a_project_copy_of_the_hints(self):
+        conf=self.home/'.config/leha-loop/fixture.env';conf.write_text(conf.read_text()+'PROJECT_KIND=(web)\n')
+        out=self.call(cmd='hints').stdout;self.assertIn('built in',out);self.assertIn('sites and web apps',out);self.assertIn('Other kinds:',out);self.assertIn('extension',out)
+        show=self.call('show',cmd='hints').stdout;self.assertIn('## Boss',show);self.assertIn('## Reviewer',show);self.assertIn('hints copy',show)
+        self.assertIn('## Worker',self.call('show','cli',cmd='hints').stdout)
+        self.assertIn('uses the built in text unchanged',self.call('diff','web',cmd='hints').stdout)
+        copy=self.home/'.config/leha-loop/hints/fixture/web.md';out=self.call('copy','web',cmd='hints').stdout;self.assertIn(str(copy),out);self.assertTrue(copy.is_file())
+        self.assertIn('is the same as',self.call('diff','web',cmd='hints').stdout);self.assertIn('already exists',self.call('copy','web',cmd='hints').stdout)
+        text=copy.read_text().replace('- Look at the result in a real browser','- PROJECT RULE OF THUMB: desktop only, this is an internal tool. Look at the result in a real browser');copy.write_text(text)
+        diff=self.call('diff','web',cmd='hints').stdout;self.assertIn('+- PROJECT RULE OF THUMB',diff);self.assertIn('-- Look at the result in a real browser',diff)
+        self.assertIn('web (project copy)',self.call(cmd='status').stdout);self.assertIn('project copy',self.call(cmd='hints').stdout)
+        self.launch(self.add());self.assertIn('PROJECT RULE OF THUMB',self.calls('run')[0][-1])
+        self.assertIn('uses the built in web hints again',self.call('reset','web',cmd='hints').stdout);self.assertFalse(copy.exists());self.assertFalse(copy.parent.exists())
+        self.assertIn('has no project copy',self.call('reset','web',cmd='hints').stdout)
+        for bad in (['copy'],['copy','nope'],['nonsense']):self.assertNotEqual(self.run_cmd('hints',*bad).returncode,0)
+        conf.write_text(conf.read_text().replace('PROJECT_KIND=(web)\n',''));self.assertIn('has no kind',self.call(cmd='hints').stdout)
+        out=self.call('show',cmd='hints').stdout;self.assertIn('no PROJECT_KIND yet',out);self.assertIn('extension',out);self.assertIn('hints show <kind>',out)  # the first run asks before a kind is set
+    def test_oversized_hints_are_reported_but_still_used(self):
+        conf=self.home/'.config/leha-loop/fixture.env';conf.write_text(conf.read_text()+'PROJECT_KIND=(web)\nMAX_HINT_KB=1\n')
+        for out in (self.call(cmd='status').stdout,self.call(cmd='hints').stdout):
+            self.assertIn('warning: the web hints (built in) are 2.5 KB, over MAX_HINT_KB=1',out);self.assertIn('hints copy web',out)
+        r=self.call('start',self.add());self.assertIn('note: the web hints',r.stderr);self.assertIn('a phone width',self.calls('run')[0][-1])  # a warning, not a refusal
+        self.call('copy','web',cmd='hints');out=self.call(cmd='status').stdout;self.assertIn('shorten that file',out);self.assertIn('hints/fixture/web.md',out)
+        (self.home/'.config/leha-loop/hints/fixture/web.md').write_text('# web — short\n\n## Worker\n- One hint.\n');self.assertNotIn('warning',self.call(cmd='status').stdout)
+        conf.write_text(conf.read_text().replace('MAX_HINT_KB=1','MAX_HINT_KB=0'));self.call('reset','web',cmd='hints');self.assertNotIn('warning',self.call(cmd='status').stdout)
+    def test_output_cut_short_by_a_pipe_ends_quietly(self):
+        self.launch(self.add())
+        p=subprocess.Popen([BIN,'status'],cwd=self.repo,env=self.env,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+        p.stdout.readline();p.stdout.close();err=p.stderr.read().decode();p.wait(timeout=30)   # what `leha-loop status | head -1` does
+        self.assertNotIn('panicked',err);self.assertNotIn('Broken pipe',err)
     def test_verdict_exit_codes_are_the_contract(self):
         t=self.launch(self.add());self.change(t)
         r=self.run_cmd('verdict','feature');self.assertEqual(r.returncode,5,r.stdout+r.stderr);self.assertIn('NONE',r.stdout)
@@ -692,7 +746,7 @@ class TaskTests(unittest.TestCase):
         self.assertIn('no such space',self.run_cmd('layout','rm-folder','/no/such/folder').stdout)
         self.assertNotEqual(self.run_cmd('layout','nonsense').returncode,0)
     def test_every_command_explains_itself(self):
-        for cmd in ['task','feature','merge','review','verdict','watch','babysit','mkworker','cleanup-worker','review-ok','wait-review','send','status','team-up','team-down','restart-dev','layout','playbook','install-skill','roles']:
+        for cmd in ['task','feature','merge','review','verdict','watch','babysit','mkworker','cleanup-worker','review-ok','wait-review','send','status','team-up','team-down','hints','restart-dev','layout','playbook','install-skill','roles']:
             r=subprocess.run([BIN,cmd,'--help'],cwd=self.root,env=self.env,text=True,capture_output=True)
             self.assertEqual(r.returncode,0,cmd);self.assertIn('leha-loop '+cmd,r.stdout)
         r=subprocess.run([BIN,'nonsense'],cwd=self.repo,env=self.env,text=True,capture_output=True);self.assertEqual(r.returncode,2);self.assertIn('unknown command',r.stderr)

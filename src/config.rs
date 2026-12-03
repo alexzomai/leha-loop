@@ -24,6 +24,12 @@ pub struct Ctx {
     pub max_slice_lines: i64,
     /// How deep the Boss cuts features: off, coarse, normal or fine.
     pub slice_depth: String,
+    /// PROJECT_KIND: which hint sets the project's agents get (web, cli, …); empty: none.
+    pub kinds: Vec<String>,
+    /// Where edited hints live: <hints_home>/<kind>.md for the user, <hints_home>/<project>/<kind>.md for one project.
+    pub hints_home: PathBuf,
+    /// A hint file larger than this many KB is reported (0: never).
+    pub max_hint_kb: i64,
     pub merge_tab: String,
     pub dev_tab: String,
     pub dev_name: String,
@@ -50,10 +56,10 @@ pub struct Ctx {
 const DUMP: &str = r#"
 # A config with a syntax error must stop the tool: sourcing it would apply only the lines before the error.
 if [ -n "$1" ]; then bash -n "$1" || exit 3; . "$1"; fi
-for v in REPO_PATH BASE PREFIX WT_ROOT REVIEWS MAX_REVIEW_ROUNDS MERGE_TAB DEV_TAB DEV_NAME DEV_PORT WORKER_PORTS REVIEWER_MODEL WT_SETUP MERGER_RESET NOTES_FILE MAX_PARALLEL_WORKERS MAX_SLICE_LINES SLICE_DEPTH WORKER_HARNESS MERGER_HARNESS REVIEWER_HARNESS FB_TASK_HOME; do
+for v in REPO_PATH BASE PREFIX WT_ROOT REVIEWS MAX_REVIEW_ROUNDS MERGE_TAB DEV_TAB DEV_NAME DEV_PORT WORKER_PORTS REVIEWER_MODEL WT_SETUP MERGER_RESET NOTES_FILE MAX_PARALLEL_WORKERS MAX_SLICE_LINES SLICE_DEPTH MAX_HINT_KB WORKER_HARNESS MERGER_HARNESS REVIEWER_HARNESS FB_TASK_HOME; do
   eval "[ \"\${$v+x}\" ]" && eval "printf 'S\\0%s\\0%s\\0' \"$v\" \"\${$v}\""
 done
-for v in WORKER_CMD MERGER_CMD REVIEWER_CMD DEV_CMD COPY; do
+for v in WORKER_CMD MERGER_CMD REVIEWER_CMD DEV_CMD COPY PROJECT_KIND; do
   eval "n=\${#$v[@]}"; printf 'A\0%s\0%s\0' "$v" "$n"
   [ "$n" -gt 0 ] && eval "printf '%s\\0' \"\${$v[@]}\""
 done
@@ -155,7 +161,12 @@ pub fn load() -> Res<Ctx> {
     if copy.is_empty() {
         copy = ["node_modules", ".env", ".env.local"].map(String::from).to_vec();
     }
+    // PROJECT_KIND=(web backend) or PROJECT_KIND="web backend"
+    let kinds: Vec<String> = arr("PROJECT_KIND").iter().flat_map(|k| k.split_whitespace().map(String::from).collect::<Vec<_>>()).collect();
     let ctx = Ctx {
+        kinds,
+        hints_home: cfg.join("hints"),
+        max_hint_kb: num("MAX_HINT_KB", 4)?,
         exe: std::env::current_exe().map(|p| show(&p)).unwrap_or_else(|_| "leha-loop".into()),
         notes_file: PathBuf::from(get("NOTES_FILE", &show(&cfg.join(format!("{proj}.notes.md"))))),
         base: get("BASE", "main"),
@@ -189,6 +200,7 @@ pub fn load() -> Res<Ctx> {
     std::fs::create_dir_all(&ctx.state)?;
     std::fs::create_dir_all(&ctx.reviews)?;
     crate::state::init(&ctx.state_file).map_err(|_| fail("cannot initialize runtime state safely"))?;
+    crate::hints::validate(&ctx)?;
     Ok(ctx)
 }
 

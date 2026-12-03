@@ -49,6 +49,7 @@ Every handoff is checked by the tool, not by trust: a review only runs for the e
 - **Durable task registry and queue.** Stable IDs, copied briefs, explicit file ownership, dependencies and a parallel limit. Dependencies release only after reviewed work is actually merged and accepted by the Boss. One worker report command saves evidence and notifies the recorded owner; recovery is inspection-first and never duplicates live workers. See [TASKS.md](TASKS.md) for the CLI and migration contract.
 
 - **Small slices, not one big branch.** A feature gets an integration branch (`leha-loop feature add`) and is built as small slices (`leha-loop task add --into`), each with its own worker, review and merge. Independent slices run in parallel; the feature reaches `BASE` once, when every slice is in. The project sets how deep features are cut (`SLICE_DEPTH`), and a branch that outgrows `MAX_SLICE_LINES` is flagged to the boss.
+- **Any kind of project, with hints for yours.** The loop is the same for a web app, a CLI or a data pipeline. `PROJECT_KIND` adds hints for that kind (what to check on a phone and on a desktop, how to cut the work, what a reviewer should look at). They are suggestions: the agents decide what applies. The boss can disagree with one, tell you, and edit a copy for that project (`leha-loop hints`).
 - **Parallel workers.** `leha-loop mkworker` creates a worktree, copies gitignored files (`node_modules`, `.env.local`), runs setup, assigns a free port and opens the worker in its own Herdr space.
 - **Cross-model review.** Each review gets a new Codex reviewer in a pane beside the worker. The worker reads the verdict and fixes findings itself.
 - **Commit-pinned verdicts.** `leha-loop verdict` returns `APPROVED`, `STALE` (the base changed the same files) or `NONE`, and `leha-loop merge` refuses anything but `APPROVED` for the current HEAD.
@@ -137,6 +138,8 @@ Each project has one config at `~/.config/leha-loop/<repo-folder>.env`. It is ba
 | `MAX_REVIEW_ROUNDS` | `3` | rounds before the boss asks you |
 | `SLICE_DEPTH` | `normal` | how deep the boss cuts a feature: `off` (one branch), `coarse` (2-3 slices), `normal`, `fine` (one behaviour per slice) |
 | `MAX_SLICE_LINES` | `400` | overrides the depth's size limit: changed lines per branch before the boss is warned to split it |
+| `PROJECT_KIND` | `(web backend)` | kinds of project whose hints the agents get: `web`, `backend`, `mobile`, `cli`, `library`, `data`, `desktop`, `infra`, `extension`, or your own. Empty: none |
+| `MAX_HINT_KB` | `4` | a hint file larger than this is reported |
 | `MAX_PARALLEL_WORKERS` | `3` | unfinished task slots; ownership conflicts also serialize |
 | `FB_TASK_HOME` | `~/.local/share/leha-loop/<project>` | durable registry, copied briefs, reports and delivery receipts |
 | `DEV_CMD` / `DEV_PORT` / `DEV_URL` | `(npm run dev -- -p 3000)` | main dev server |
@@ -171,6 +174,7 @@ One binary, `leha-loop`, written in Rust. It finds the project from the current 
 | `leha-loop team-down` / `watch --stop` | boss | stops the merger and dev server / the watchdog when the work is done |
 | `leha-loop restart-dev` | boss | restarts the dev server in place |
 | `leha-loop cleanup-worker <branch> <name>` | boss | removes worker, reviewer, space, worktree and branch |
+| `leha-loop hints [show\|copy\|diff\|reset]` | boss | hints by kind of project, and this project's own edited copies |
 | `leha-loop playbook [boss\|tasks\|config]` | anyone | prints the boss's playbook, the task contract or the config template |
 | `leha-loop install-skill [--remove] [target]` | you | installs or removes the pointer skill |
 | `leha-loop layout` | the tool itself | reads and edits the Herdr app layout, with backups |
@@ -242,6 +246,7 @@ leha-loop/
 ├── AGENTS.md             # for agents changing this repository: build, tests, code map
 ├── config.example.env    # per-project config template
 ├── roles/                # the boss's playbook and the other roles, compiled into the binary
+├── hints/                # hints by kind of project (web, cli, …), compiled into the binary
 ├── src/                  # the `leha-loop` CLI (Rust)
 ├── tests/test_cli.py     # end-to-end tests of the built binary against a fake hc
 └── tests/docker/         # the sandbox for trying it with real agents
