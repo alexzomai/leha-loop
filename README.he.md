@@ -153,6 +153,7 @@ cd /path/to/big-project && lf install-skill           # the boss role, in this p
 | `REVIEWER_CMD` / `REVIEWER_MODEL` | `(codex …)` / `latest-sol` | איך מופעלים סוקרים |
 | `WORKER_HARNESS` / `MERGER_HARNESS` / `REVIEWER_HARNESS` | `claude`, `codex`, `other` | איזו תוכנת סוכן הפקודה מפעילה, כשהשם שלה לא מגלה זאת (סקריפט עוטף). כל תוכנה מתאימה: שימו `{prompt}` בפקודה במקום שבו היא מקבלת את הפרומפט |
 | `MAX_REVIEW_ROUNDS` | `3` | סבבי סקירה לפני שהבוס שואל אתכם |
+| `REVIEWER_KEEP_ROUNDS` | `1` | כמה סבבים רצופים של אותו ענף מלווה אותו סוקר לפני שסוקר חדש מחליף אותו (`1`: סוקר חדש בכל סבב) |
 | `SLICE_DEPTH` | `normal` | כמה דק הבוס פורס פיצ'ר: `off` (ענף אחד), `coarse` (2–3 פרוסות), `normal`, `fine` (התנהגות אחת לפרוסה) |
 | `MAX_SLICE_LINES` | `400` | עוקף את מגבלת הגודל של העומק שנבחר: מספר השורות ששונו בענף שמעליו הבוס מקבל אזהרה |
 | `PROJECT_KIND` | `(web backend)` | סוגי הפרויקט שהסוכנים מקבלים את הרמזים שלהם: `web`, `backend`, `mobile`, `cli`, `library`, `data`, `desktop`, `infra`, `extension`, או סוג משלכם. ריק: בלי רמזים |

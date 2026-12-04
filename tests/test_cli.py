@@ -699,6 +699,52 @@ class TaskTests(unittest.TestCase):
         self.change(t);self.report_as(t,'ready_for_review');self.term(t['terminal'],status='idle');self.call('feature',cmd='review-ok');self.call('feature',cmd='review')
         reviewer=self.calls('run')[-1][-1];self.assertIn('Be complete: this review should be the last one',reviewer);self.assertIn('a `Coverage` section',reviewer)
         boss=self.call('boss',cmd='playbook').stdout;self.assertIn('Read the rounds as a set',boss);self.assertIn('what will be different in the next round',boss)
+    def test_the_reviewer_of_the_round_before_goes_on_until_a_new_one_is_due(self):
+        self.env['REVIEWER_KEEP_ROUNDS']='3';t=self.launch(self.add());rev='fixture-review-feature'
+        def round_(body,*flags,env=None,verdict='CHANGES REQUESTED'):
+            self.change(t,body=body);self.report_as(t,'ready_for_review');self.term(t['terminal'],status='idle')
+            self.call(*flags,'feature',cmd='review-ok');runs,sends=len(self.calls('run')),len([c for c in self.calls('send') if c[1]==rev])
+            out=self.call('feature',cmd='review',env=env).stdout;head=self.git('rev-parse','HEAD',where=t['worktree'])
+            if verdict:(self.local/'reviews/review-feature.md').write_text('findings\nfeature@'+head+': '+verdict+' — '+body.strip()+'\n')
+            if rev in [v.get('name') for v in self.db().values()]:self.term(rev,status='done')  # what hc calls an agent whose turn ended
+            started=len(self.calls('run'))-runs;told=[c[2] for c in self.calls('send') if c[1]==rev][sends:]
+            return out,started,told,head
+        address=lambda:next(k for k,v in self.db().items() if v.get('name')==rev)
+        out,started,told,sha1=round_('one\n');self.assertEqual((started,told),(1,[]));first=address()
+        # Rounds 2 and 3: the same reviewer, in its terminal, with the round's task; nothing is started or closed.
+        out,started,told,sha2=round_('two\n');self.assertEqual((started,len(told)),(0,1));self.assertEqual(address(),first);self.assertFalse(self.calls('kill'))
+        self.assertIn('Next round of your review, in this same terminal.',told[0]);self.assertIn('Review the branch feature at HEAD '+sha2[:7],told[0])
+        self.assertIn('This is review round 2 of this branch.',told[0]);self.assertIn('`git diff '+sha1+'..'+sha2[:7]+'`',told[0])
+        self.assertIn('the reviewer of the round before, its round 2 of 3; round 2',out);self.assertTrue((self.local/'reviews'/('review-feature.'+sha1+'.md')).exists())
+        self.assertEqual(json.loads((self.local/'state.json').read_text())['feature']['review_sha'],sha2[:7])
+        out,started,told,sha3=round_('three\n');self.assertEqual((started,len(told)),(0,1));self.assertIn('its round 3 of 3; round 3',out)
+        # Round 4: it has served its rounds, so a new reader takes its pane and gets the earlier reports.
+        out,started,told,sha4=round_('four\n','--force');self.assertEqual((started,told),(1,[]));self.assertNotEqual(address(),first)
+        self.assertIn('a new reviewer: the previous reviewer has served its rounds (REVIEWER_KEEP_ROUNDS)',out);self.assertIn('- round 3: ',self.calls('run')[-1][-1])
+        second=address()
+        # The Boss can ask for a new reader at any round; without the flag the next round is the same reviewer's again.
+        out,started,told,_=round_('five\n','--force','--fresh');self.assertEqual((started,told),(1,[]));self.assertIn('a new reviewer: the Boss asked for a fresh reviewer',out);third=address();self.assertNotEqual(third,second)
+        out,started,told,_=round_('six\n','--force');self.assertEqual((started,len(told)),(0,1));self.assertEqual(address(),third)
+        # A reviewer that is busy, gone or left no verdict is replaced; REVIEWER_KEEP_ROUNDS=1 is a new reviewer every round.
+        self.change(t,body='seven\n');self.report_as(t,'ready_for_review');self.term(t['terminal'],status='idle');self.term(rev,status='working')
+        self.call('--force','feature',cmd='review-ok');out=self.call('feature',cmd='review').stdout;self.assertIn('a new reviewer: the previous reviewer is busy or blocked',out)
+        self.write_review(t,'CHANGES REQUESTED');self.term(rev,status='idle',state='finished')
+        out,started,told,_=round_('eight\n','--force');self.assertEqual((started,told),(1,[]));self.assertIn('a new reviewer: the previous reviewer is gone',out)
+        out,started,told,_=round_('nine\n','--force',env={'REVIEWER_KEEP_ROUNDS':'1'});self.assertEqual((started,told),(1,[]));self.assertNotIn('a new reviewer:',out)
+        out,started,told,_=round_('ten\n','--force',verdict=None);self.assertEqual((started,len(told)),(0,1))
+        self.report_as(t,'ready_for_review');self.term(t['terminal'],status='idle');self.term(rev,status='idle');self.call('--force','feature',cmd='review-ok')
+        out=self.call('feature',cmd='review').stdout;self.assertIn('a new reviewer: the previous reviewer did not finish its round',out)
+    def test_by_default_every_round_gets_a_new_reviewer(self):
+        t=self.launch(self.add());self.change(t);self.report_as(t,'ready_for_review');self.term(t['terminal'],status='idle')
+        self.call('feature',cmd='review-ok');self.call('feature',cmd='review');self.write_review(t,'CHANGES REQUESTED');self.term('fixture-review-feature',status='done')
+        self.change(t,body='fixed\n');self.report_as(t,'ready_for_review');self.term(t['terminal'],status='idle');self.call('feature',cmd='review-ok')
+        out=self.call('feature',cmd='review').stdout;self.assertEqual(len([c for c in self.calls('run') if 'lexa.role=reviewer' in c]),2)
+        self.assertFalse([c for c in self.calls('send') if c[1]=='fixture-review-feature']);self.assertNotIn('a new reviewer:',out);self.assertIn('This is review round 2',self.calls('run')[-1][-1])
+    def test_a_kept_reviewer_that_cannot_be_reached_is_replaced(self):
+        self.env['REVIEWER_KEEP_ROUNDS']='3';t=self.launch(self.add());self.change(t);self.report_as(t,'ready_for_review');self.term(t['terminal'],status='idle')
+        self.call('feature',cmd='review-ok');self.call('feature',cmd='review');self.write_review(t,'CHANGES REQUESTED');self.term('fixture-review-feature',status='idle')
+        self.change(t,body='fixed\n');self.report_as(t,'ready_for_review');self.term(t['terminal'],status='idle');self.call('feature',cmd='review-ok')
+        self.call('feature',cmd='review',env={'HC_SEND_FAIL':'1'});self.assertEqual(len([c for c in self.calls('run') if 'lexa.role=reviewer' in c]),2)
     def test_boss_note_reaches_this_and_every_later_reviewer(self):
         t=self.launch(self.add());self.change(t);self.report_as(t,'ready_for_review');self.term(t['terminal'],status='idle')
         self.call('feature','An empty description is allowed.',cmd='review-ok');self.assertTrue(any('Boss: An empty description is allowed.' in c[2] for c in self.calls('send')))

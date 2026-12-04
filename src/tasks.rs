@@ -79,7 +79,7 @@ pub fn overlap(left: &[String], right: &[String]) -> bool {
 }
 
 /// A kept shell must not be mistaken for the agent that used to run in the terminal.
-fn is_shell(t: &Value) -> bool {
+pub(crate) fn is_shell(t: &Value) -> bool {
     let fg = &t["foreground"];
     let argv = if truthy(&fg["argv"]) { &fg["argv"] } else { &t["argv"] };
     let Some(first) = argv.get(0).and_then(|a| a.as_str()) else { return false };

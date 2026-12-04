@@ -506,10 +506,10 @@ pub fn send(ctx: &Ctx, a: &[String]) -> Res<i32> {
 /// The worker then runs `review` itself, which refuses any HEAD the Boss has not allowed.
 /// Refuses after MAX_REVIEW_ROUNDS rounds for one branch: ask the user, then pass --force.
 pub fn review_ok(ctx: &Ctx, a: &[String]) -> Res<i32> {
-    let (force, wait) = (a.iter().any(|x| x == "--force"), a.iter().any(|x| x == "--babysit"));
-    let a: Vec<String> = a.iter().filter(|x| *x != "--force" && *x != "--babysit").cloned().collect();
+    let (force, wait, fresh) = (a.iter().any(|x| x == "--force"), a.iter().any(|x| x == "--babysit"), a.iter().any(|x| x == "--fresh"));
+    let a: Vec<String> = a.iter().filter(|x| !["--force", "--babysit", "--fresh"].contains(&x.as_str())).cloned().collect();
     let a = &a[..];
-    let b = arg(a, 0, "review-ok [--force] [--babysit] <branch> [note]")?;
+    let b = arg(a, 0, "review-ok [--force] [--fresh] [--babysit] <branch> [note]")?;
     let note = a.get(1).map(|s| s.as_str()).unwrap_or("");
     if !branch_exists(&ctx.repo, b) {
         bail!("no branch {b}");
@@ -534,7 +534,7 @@ pub fn review_ok(ctx: &Ctx, a: &[String]) -> Res<i32> {
     if !note.is_empty() {
         notes = format!("{notes}{}- round {rounds}: {note}", if notes.is_empty() { "" } else { "\n" });
     }
-    sset(ctx, b, &[("review_ok_sha", &head), ("phase", "review-ok"), ("review_notes", &notes)])?;
+    sset(ctx, b, &[("review_ok_sha", &head), ("phase", "review-ok"), ("review_notes", &notes), ("review_fresh", if fresh { "1" } else { "" })])?;
     let mut msg = format!("REVIEW ALLOWED for {b}@{head} (round {rounds}). Start it now as your rules say: {} review", ctx.exe);
     if !note.is_empty() {
         msg += &format!("\nBoss: {note}");
@@ -600,14 +600,24 @@ pub fn review(ctx: &Ctx, a: &[String]) -> Res<i32> {
     let rounds = next_round(ctx, b);
     let name = format!("{}review-{b}", ctx.prefix);
     let mut old = sget(ctx, b, "reviewer_term");
-    // Close the previous reviewer; the new one takes its place in the layout
-    if let Some(previous) = hc_get(&name) {
-        if old.is_empty() {
-            old = text(&previous, "address");
-        }
-        quiet(&["hc", "kill", &name]);
-        quiet(&["hc", "rm", &name]);
-    }
+    // The reviewer of the round before goes on when it can: it knows what it found and what it
+    // already looked at. A new one comes when that one is gone or busy, never finished its round,
+    // has served REVIEWER_KEEP_ROUNDS rounds in a row, or the Boss asked for a fresh reader.
+    let previous = hc_get(&name);
+    let served = sget(ctx, b, "reviewer_rounds").parse::<i64>().unwrap_or(0);
+    let last = sget(ctx, b, "review_sha");
+    let fresh_why = match &previous {
+        None => "",
+        Some(_) if sget(ctx, b, "review_fresh") == "1" => "the Boss asked for a fresh reviewer",
+        Some(_) if ctx.reviewer_keep_rounds <= 1 => "",
+        Some(t) if t["state"] != "live" || crate::tasks::is_shell(t) => "the previous reviewer is gone",
+        Some(_) if served < 1 || last.is_empty() || !report_verdict(ctx, b).is_some_and(|(_, sha)| same_commit(&ctx.repo, &sha, &last)) => "the previous reviewer did not finish its round",
+        Some(_) if served >= ctx.reviewer_keep_rounds => "the previous reviewer has served its rounds (REVIEWER_KEEP_ROUNDS)",
+        // hc calls an agent that ended its turn "done" (or "idle" before its first one).
+        Some(_) if !["idle", "done"].contains(&status(&name).as_str()) => "the previous reviewer is busy or blocked",
+        Some(_) => "keep",
+    };
+    let mut kept = fresh_why == "keep";
     let report = ctx.report_file(b);
     if report.is_file() {
         let tag = report_verdict(ctx, b).map(|(_, sha)| sha).filter(|s| !s.is_empty()).unwrap_or_else(|| epoch().to_string());
@@ -643,6 +653,24 @@ If a finding of this round is of the same kind as an earlier round's, or is caus
     if !notes.is_empty() {
         task += &format!("\n\nThe Boss's notes for the reviews of this branch. They settle how the task is to be read; judge the branch against them, and do not reopen what they decide:\n{notes}");
     }
+    if kept {
+        let again = format!("Next round of your review, in this same terminal. You know this branch: use what you found and what you already examined, but judge the code as it is now, not as you remember it. Your rules are the same; the earlier report was moved, write a new one.\n\n{task}");
+        if send_text(ctx, &name, &again).is_ok() {
+            sset(ctx, b, &[("phase", "review"), ("reviewer", &name), ("review_sha", &head), ("rounds", &rounds.to_string()), ("review_ok_sha", ""), ("reviewer_rounds", &(served + 1).to_string()), ("review_fresh", "")])?;
+            println!("{b}@{head} -> {name} (the reviewer of the round before, its round {} of {}; round {rounds}), report {reports}", served + 1, ctx.reviewer_keep_rounds);
+            println!("next: `lf wait-review` in the background (not babysit: Codex may stay \"working\" after its report), then read the report");
+            return Ok(0);
+        }
+        kept = false; // it could not be reached: a new reviewer, as before
+    }
+    // Close the previous reviewer; the new one takes its place in the layout
+    if let Some(previous) = &previous {
+        if old.is_empty() {
+            old = text(previous, "address");
+        }
+        quiet(&["hc", "kill", &name]);
+        quiet(&["hc", "rm", &name]);
+    }
     std::fs::write(ctx.sent_file(&name), "0\n")?;
     // --add-dir: the report folder is outside the worktree, the sandbox must let Codex write there
     let (label_branch, prompt, reviews) = (format!("lexa.branch={b}"), format!("{rules}\n\n{task}"), show(&ctx.reviews));
@@ -664,7 +692,7 @@ If a finding of this round is of the same kind as an earlier round's, or is caus
         let _ = std::fs::remove_file(ctx.sent_file(&name));
         bail!("hc run did not start the reviewer");
     }
-    sset(ctx, b, &[("phase", "review"), ("reviewer", &name), ("reviewer_term", &t), ("review_sha", &head), ("rounds", &rounds.to_string()), ("review_ok_sha", "")])?;
+    sset(ctx, b, &[("phase", "review"), ("reviewer", &name), ("reviewer_term", &t), ("review_sha", &head), ("rounds", &rounds.to_string()), ("review_ok_sha", ""), ("reviewer_rounds", "1"), ("review_fresh", "")])?;
 
     // Pane: the old reviewer's place, else right of the worker; labels: the worker's space and tab
     let placed = !old.is_empty() && layout::swap(ctx, &old, &t).unwrap_or(false);
@@ -680,7 +708,8 @@ If a finding of this round is of the same kind as an earlier round's, or is caus
     // Codex asks to trust the new worktree (and remembers the answer in ~/.codex/config.toml)
     accept_trust(&t);
     let who = if model.is_empty() { ctx.reviewer_harness.clone() } else { format!("{} {model}", ctx.reviewer_harness) };
-    println!("{b}@{head} -> {name} ({t}, {who}, round {rounds}), report {reports}");
+    let why = if kept || fresh_why.is_empty() || fresh_why == "keep" { String::new() } else { format!("; a new reviewer: {fresh_why}") };
+    println!("{b}@{head} -> {name} ({t}, {who}, round {rounds}{why}), report {reports}");
     println!("next: `lf wait-review` in the background (not babysit: Codex may stay \"working\" after its report), then read the report");
     Ok(0)
 }

@@ -26,6 +26,7 @@ pub struct Ctx {
     pub task_home: PathBuf,
     pub features_file: PathBuf,
     pub max_review_rounds: i64,
+    pub reviewer_keep_rounds: i64,
     pub max_parallel: i64,
     pub max_slice_lines: i64,
     /// How deep the Boss cuts features: off, coarse, normal or fine.
@@ -70,7 +71,7 @@ const DUMP: &str = r#"
 if [ -n "$1" ]; then bash -n "$1" || exit 3; . "$1"; fi
 # This machine's overrides come second, so they win.
 if [ -n "$2" ]; then bash -n "$2" || exit 4; . "$2"; fi
-for v in BASE PREFIX WT_ROOT REVIEWS MAX_REVIEW_ROUNDS MERGE_TAB DEV_TAB DEV_NAME DEV_PORT WORKER_PORTS REVIEWER_MODEL WT_SETUP MERGER_RESET NOTES_FILE MAX_PARALLEL_WORKERS MAX_SLICE_LINES SLICE_DEPTH MAX_HINT_KB LESSONS_FILE MAX_LESSONS_KB WORKER_HARNESS MERGER_HARNESS REVIEWER_HARNESS FB_TASK_HOME; do
+for v in BASE PREFIX WT_ROOT REVIEWS MAX_REVIEW_ROUNDS REVIEWER_KEEP_ROUNDS MERGE_TAB DEV_TAB DEV_NAME DEV_PORT WORKER_PORTS REVIEWER_MODEL WT_SETUP MERGER_RESET NOTES_FILE MAX_PARALLEL_WORKERS MAX_SLICE_LINES SLICE_DEPTH MAX_HINT_KB LESSONS_FILE MAX_LESSONS_KB WORKER_HARNESS MERGER_HARNESS REVIEWER_HARNESS FB_TASK_HOME; do
   eval "[ \"\${$v+x}\" ]" && eval "printf 'S\\0%s\\0%s\\0' \"$v\" \"\${$v}\""
 done
 for v in WORKER_CMD MERGER_CMD REVIEWER_CMD DEV_CMD COPY PROJECT_KIND; do
@@ -157,7 +158,7 @@ pub fn load() -> Res<Ctx> {
     if merger_cmd.is_empty() {
         merger_cmd = worker_cmd.clone();
     }
-    // Reviewer: a new Codex for every review; `review` adds the model (REVIEWER_MODEL)
+    // Reviewer: Codex by default; `review` adds the model (REVIEWER_MODEL)
     let mut reviewer_cmd = arr("REVIEWER_CMD");
     if reviewer_cmd.is_empty() {
         reviewer_cmd = ["codex", "--no-daemon", "-s", "workspace-write", "-a", "never"].map(String::from).to_vec();
@@ -198,6 +199,8 @@ pub fn load() -> Res<Ctx> {
         state_file: state.join("state.json"),
         features_file: task_home.join("features.json"),
         max_review_rounds: num("MAX_REVIEW_ROUNDS", 3)?,
+        // Rounds of one branch the same reviewer serves in a row. 1, the default: a new reviewer every round.
+        reviewer_keep_rounds: num("REVIEWER_KEEP_ROUNDS", 1)?,
         max_parallel: num("MAX_PARALLEL_WORKERS", 3)?,
         // Changed lines per branch before the Boss is warned to split it (0: no warning)
         max_slice_lines: num("MAX_SLICE_LINES", *depth_lines)?,

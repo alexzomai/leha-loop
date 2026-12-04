@@ -148,6 +148,7 @@ So each project has its own config: one can review with Claude, another with Cod
 | `REVIEWER_CMD` / `REVIEWER_MODEL` | `(codex …)` / `latest-sol` | how reviewers start |
 | `WORKER_HARNESS` / `MERGER_HARNESS` / `REVIEWER_HARNESS` | `claude`, `codex`, `other` | which agent program a command starts, when its name does not say (a wrapper script). Any program works: put `{prompt}` in the command where it takes its prompt |
 | `MAX_REVIEW_ROUNDS` | `3` | rounds before the boss asks you |
+| `REVIEWER_KEEP_ROUNDS` | `1` | rounds of one branch the same reviewer serves in a row before a new one takes over (`1`: a new reviewer every round) |
 | `SLICE_DEPTH` | `normal` | how deep the boss cuts a feature: `off` (one branch), `coarse` (2-3 slices), `normal`, `fine` (one behaviour per slice) |
 | `MAX_SLICE_LINES` | `400` | overrides the depth's size limit: changed lines per branch before the boss is warned to split it |
 | `PROJECT_KIND` | `(web backend)` | kinds of project whose hints the agents get: `web`, `backend`, `mobile`, `cli`, `library`, `data`, `desktop`, `infra`, `extension`, or your own. Empty: none |

@@ -103,20 +103,26 @@ Boss. Direct launch of one worker: worktree from BASE, COPY, WT_SETUP, a free po
 app space as a native child of the Boss. Registers a task owning the whole repository; if a slot or
 ownership is taken, the task is queued instead and the command fails with its ID.
 Prefer `task add` + `task start`: explicit ownership, dependencies and slices.",
-        "review-ok" => "lf review-ok [--force] [--babysit] <branch> [note]
+        "review-ok" => "lf review-ok [--force] [--fresh] [--babysit] <branch> [note]
 Boss. Allows one review of the branch's current HEAD and tells the worker to start it. If the worker
 is still finishing its turn, waits for it (up to 2 minutes).
 A review that ended without a verdict (the reviewer crashed or could not start) is not a round: its
 retry keeps the round number.
 The note goes to the worker and into the prompt of this and every later reviewer of the branch: use it
 to pin how the task is to be read (\"an empty description is allowed\").
+--fresh makes this round start with a new reviewer even when the one of the round before could go on
+(REVIEWER_KEEP_ROUNDS above 1): a second opinion.
 --babysit then waits for the worker's review turn like `lf babysit <worker>` (exit codes 0/1/2/4):
 run it in the background instead of a separate babysit.
 Exit code 3: this would exceed MAX_REVIEW_ROUNDS; the earlier verdicts are printed. Tell the user what keeps
 failing and what will be different in this round; --force only after they agree.",
         "review" => "lf review [branch]
-Worker, in its own worktree (the branch defaults to the worktree's). Starts a new reviewer in a pane
-to the right, as a native child of the worker, replacing the previous reviewer of the branch.
+Worker, in its own worktree (the branch defaults to the worktree's). The first round starts a reviewer in
+a pane to the right, as a native child of the worker. A later round starts a new reviewer in its place.
+With REVIEWER_KEEP_ROUNDS above 1 (default 1) the reviewer of the round before gets the task in its
+terminal instead, when it is live, not busy and finished its last round; a new one replaces it when it is
+not, when it has served that many rounds in a row, or after `review-ok --fresh`. The output says which
+happened and why.
 Only for the exact HEAD the Boss allowed with review-ok, and once per allowance.
 The reviewer is REVIEWER_CMD, any agent program. What the tool appends depends on the program
 (recognised by name, or set with REVIEWER_HARNESS=claude|codex|other):

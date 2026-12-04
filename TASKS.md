@@ -83,7 +83,7 @@ The existing sequence remains mandatory:
 
 1. Worker reports `ready_for_review` and the exact committed SHA.
 2. Boss reads the evidence and runs `lf review-ok <branch>` for that HEAD.
-3. Worker runs `lf review`; its fresh reviewer stays a native child beside it.
+3. Worker runs `lf review`; its reviewer stays a native child beside it.
 4. Worker reads the verdict. For changes: report `changes_requested`, fix, revalidate and request another allowance. For approval: report `approved`; the command independently checks `lf verdict`.
 5. Boss verifies and explicitly calls `lf merge <branch>`. It refuses a registered task without its approved current SHA. Only the dedicated merger does the requested merge and post-merge checks.
 6. After the merger confirms success, Boss runs `lf task accept <ID>`. It verifies the same approved SHA, clean worktree, still-valid reviewer approval and actual ancestry into BASE. This records `merged` and dispatches eligible queued dependencies.
