@@ -631,6 +631,14 @@ pub fn review(ctx: &Ctx, a: &[String]) -> Res<i32> {
         let brief = Some(sget(ctx, b, "task")).filter(|s| !s.is_empty()).unwrap_or_else(|| "not recorded".into());
         task = format!("{}\n\n{task}", render(ctx, "slice-review.md", &[("FEATURE", &base), ("BRANCH", b), ("BRIEF", &brief)])?);
     }
+    // The reviewer has no port of its own: the branch's port is the worker's, and the same checkout.
+    let port = sget(ctx, b, "port");
+    if !port.is_empty() {
+        task += &format!(
+            "\n\nIf this review needs the running app (the project's notes and hints say when; a change to what a user sees usually does): the port of this branch is {port}. If the app already answers there, it is the worker's instance of this same checkout: use it. If nothing listens, start the app on that port yourself, the way the project's notes say, and stop what you started before you finish. Do not judge the branch by the main dev server: it runs {}. If you cannot start the app, cannot reach it, or have no browser tool, do not guess from the code: say so in the first line of `Coverage`.",
+            ctx.base
+        );
+    }
     // A new reviewer each round, with what the earlier ones found: it checks the fixes first.
     let earlier = review_rounds(ctx, b);
     if let Some(last) = earlier.last() {
@@ -691,6 +699,21 @@ If a finding of this round is of the same kind as an earlier round's, or is caus
     if t.is_empty() {
         let _ = std::fs::remove_file(ctx.sent_file(&name));
         bail!("hc run did not start the reviewer");
+    }
+    // A wrong REVIEWER_CMD ends the program at once (an option it does not know, a config it refuses).
+    // That is not a started review: the round and the Boss's permission stay as they were.
+    sleep(2);
+    if !hc_get(&t).is_some_and(|v| v["state"] == "live" && !crate::tasks::is_shell(&v)) {
+        let screen = hc_read(&t, 30);
+        let mut last: Vec<String> = screen.lines().map(str::trim_end).filter(|l| !l.trim().is_empty()).map(|l| format!("  {}", l.chars().take(300).collect::<String>())).collect();
+        last.drain(..last.len().saturating_sub(8));
+        quiet(&["hc", "kill", &t]);
+        quiet(&["hc", "rm", &t]);
+        let _ = std::fs::remove_file(ctx.sent_file(&name));
+        let said = if last.is_empty() { "It printed nothing.".to_string() } else { format!("Its last output:\n{}", last.join("\n")) };
+        bail!(
+            "the reviewer's program ended right after it started: no review of {b}@{head} is running. The round and the Boss's permission are not used up.\n{said}\nIts command is REVIEWER_CMD (`lf status` shows it). The Boss fixes it in .lexa-flow/config.env and approves it with `lf trust`; then run `lf review` again. A worker reports this to the Boss: lf task report <ID> --state blocked --file <what the reviewer printed>"
+        );
     }
     sset(ctx, b, &[("phase", "review"), ("reviewer", &name), ("reviewer_term", &t), ("review_sha", &head), ("rounds", &rounds.to_string()), ("review_ok_sha", ""), ("reviewer_rounds", "1"), ("review_fresh", "")])?;
 

@@ -124,6 +124,8 @@ terminal instead, when it is live, not busy and finished its last round; a new o
 not, when it has served that many rounds in a row, or after `review-ok --fresh`. The output says which
 happened and why.
 Only for the exact HEAD the Boss allowed with review-ok, and once per allowance.
+A reviewer whose program ends right after it starts (a wrong REVIEWER_CMD) is an error, exit code 1,
+with what it printed: the round and the allowance are not used up.
 The reviewer is REVIEWER_CMD, any agent program. What the tool appends depends on the program
 (recognised by name, or set with REVIEWER_HARNESS=claude|codex|other):
   codex   -m <model> --add-dir <reviews> <prompt>
@@ -132,7 +134,9 @@ The reviewer is REVIEWER_CMD, any agent program. What the tool appends depends o
 A command that contains {prompt} gets nothing appended; {model} and {reviews} are filled in too.
 Report: <reviews>/review-<branch>.md; earlier rounds are kept as review-<branch>.<sha>.md. From the second
 round on the reviewer gets those reports and the diff since the last reviewed commit: it checks the fixes
-first, then the whole branch. Next: `lf wait-review` in the background.",
+first, then the whole branch. The task also names the branch's port, for a review that needs the
+running app: the reviewer uses the worker's instance there or starts its own on that port.
+Next: `lf wait-review` in the background.",
         "wait-review" => "lf wait-review [branch]
 Worker, in the background after `review`. Waits for the report's verdict line for the reviewed HEAD
 (not for the reviewer's status), up to 90 minutes.

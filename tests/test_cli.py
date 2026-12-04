@@ -35,7 +35,7 @@ with open(root/'hc.lock','a') as lock:
   for i,a in enumerate(args):
    if a=='--label':k,v=args[i+1].split('=',1);labels[k]=v
   db[address]={'address':address,'name':args[args.index('--name')+1],'parent':args[args.index('--parent')+1] if '--parent' in args else None,
-   'cwd':args[args.index('--cwd')+1],'state':'live','labels':labels,'status':{'state':os.environ.get('HC_NEW_STATUS','working'),'app':'claude-code'},'screen':os.environ.get('HC_NEW_SCREEN','')}
+   'cwd':args[args.index('--cwd')+1],'state':os.environ.get('HC_NEW_STATE','live'),'labels':labels,'status':{'state':os.environ.get('HC_NEW_STATUS','working'),'app':'claude-code'},'screen':os.environ.get('HC_NEW_SCREEN','')}
   (root/'hc.json').write_text(json.dumps(db))
   print('{}' if os.environ.get('HC_EMPTY_RUN') else json.dumps({'address':address}))
  elif args[0]=='send':
@@ -97,7 +97,7 @@ class TaskTests(unittest.TestCase):
         (self.root/'bin').mkdir(); (self.root/'bin/hc').write_text(HC); (self.root/'bin/hc').chmod(0o755)
         self.env={k:v for k,v in os.environ.items() if not k.startswith(('FB_','LEXA_','HC_'))}
         self.env.update(HOME=str(self.home),FIXTURE=str(self.root),FB_REPO=str(self.repo),FB_PROJ='fixture',FB_TASK_HOME=str(self.root/'durable'),
-            HC_TERMINAL_ID='boss',MAX_PARALLEL_WORKERS='2',LEXA_FLOW_NO_TRUST='1',PATH=str(self.root/'bin')+':/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin',
+            HC_TERMINAL_ID='boss',MAX_PARALLEL_WORKERS='2',LEXA_FLOW_NO_TRUST='1',LEXA_FLOW_TEST_FAST='1',PATH=str(self.root/'bin')+':/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin',
             GIT_CONFIG_GLOBAL=os.devnull,GIT_CONFIG_SYSTEM=os.devnull,GIT_AUTHOR_NAME='Fixture',GIT_AUTHOR_EMAIL='fixture@example.invalid',GIT_COMMITTER_NAME='Fixture',GIT_COMMITTER_EMAIL='fixture@example.invalid')
         self.db({'boss':{'address':'boss','name':'boss','state':'live','status':{'state':'idle','app':'pi'},'labels':{'herdr.space':'boss-space'}}})
         self.git('init','-q','-b','main')
@@ -652,7 +652,7 @@ class TaskTests(unittest.TestCase):
     def test_oversized_hints_are_reported_but_still_used(self):
         conf=self.conf;conf.write_text(conf.read_text()+'PROJECT_KIND=(web)\nMAX_HINT_KB=1\n')
         for out in (self.call(cmd='status').stdout,self.call(cmd='hints').stdout):
-            self.assertIn('warning: the web hints (built in) are 2.5 KB, over MAX_HINT_KB=1',out);self.assertIn('hints copy web',out)
+            self.assertRegex(out,r'warning: the web hints \(built in\) are \d\.\d KB, over MAX_HINT_KB=1');self.assertIn('hints copy web',out)
         r=self.call('start',self.add());self.assertIn('note: the web hints',r.stderr);self.assertIn('a phone width',self.calls('run')[0][-1])  # a warning, not a refusal
         self.call('copy','web',cmd='hints');out=self.call(cmd='status').stdout;self.assertIn('shorten that file',out);self.assertIn('.lexa-flow/hints/web.md',out)
         (self.repo/'.lexa-flow/hints/web.md').write_text('# web — short\n\n## Worker\n- One hint.\n');self.assertNotIn('warning',self.call(cmd='status').stdout)
@@ -698,6 +698,8 @@ class TaskTests(unittest.TestCase):
         self.assertIn('fix the kind, not the example',worker);self.assertIn('do not patch once more',worker)
         self.change(t);self.report_as(t,'ready_for_review');self.term(t['terminal'],status='idle');self.call('feature',cmd='review-ok');self.call('feature',cmd='review')
         reviewer=self.calls('run')[-1][-1];self.assertIn('Be complete: this review should be the last one',reviewer);self.assertIn('a `Coverage` section',reviewer)
+        # A review that needs the running app gets the branch's port; the reviewer has none of its own.
+        self.assertIn('the port of this branch is '+t['port']+'. If the app already answers there',reviewer);self.assertIn('Do not judge the branch by the main dev server: it runs main.',reviewer)
         boss=self.call('boss',cmd='playbook').stdout;self.assertIn('Read the rounds as a set',boss);self.assertIn('what will be different in the next round',boss)
     def test_the_reviewer_of_the_round_before_goes_on_until_a_new_one_is_due(self):
         self.env['REVIEWER_KEEP_ROUNDS']='3';t=self.launch(self.add());rev='fixture-review-feature'
@@ -740,6 +742,22 @@ class TaskTests(unittest.TestCase):
         self.change(t,body='fixed\n');self.report_as(t,'ready_for_review');self.term(t['terminal'],status='idle');self.call('feature',cmd='review-ok')
         out=self.call('feature',cmd='review').stdout;self.assertEqual(len([c for c in self.calls('run') if 'lexa.role=reviewer' in c]),2)
         self.assertFalse([c for c in self.calls('send') if c[1]=='fixture-review-feature']);self.assertNotIn('a new reviewer:',out);self.assertIn('This is review round 2',self.calls('run')[-1][-1])
+    def test_a_reviewer_whose_program_ends_at_start_is_not_a_started_review(self):
+        t=self.launch(self.add());self.change(t);self.report_as(t,'ready_for_review');self.term(t['terminal'],status='idle');self.call('feature',cmd='review-ok')
+        dead={'HC_NEW_STATE':'finished','HC_NEW_SCREEN':'Error loading config.toml: invalid transport\n','LEXA_FLOW_TEST_FAST':'1'}
+        r=self.call('feature',ok=False,env=dead,cmd='review');self.assertEqual(r.returncode,1)
+        self.assertIn("the reviewer's program ended right after it started: no review of feature@",r.stderr);self.assertIn('  Error loading config.toml: invalid transport',r.stderr)
+        self.assertIn('Its command is REVIEWER_CMD',r.stderr);self.assertIn('lf task report <ID> --state blocked',r.stderr)
+        self.assertNotIn('fixture-review-feature',[v.get('name') for v in self.db().values()])   # its terminal is removed
+        # Neither the round nor the permission was used: the same command works once the reviewer starts.
+        out=self.call('feature',env={'LEXA_FLOW_TEST_FAST':'1'},cmd='review').stdout;self.assertIn('round 1',out);self.assertNotIn('This is review round',self.calls('run')[-1][-1])
+    def test_the_same_report_after_another_one_is_a_new_report(self):
+        t=self.launch(self.add());self.change(t)
+        self.assertEqual(self.report_as(t,'ready_for_review')['state'],'ready_for_review');sent=len(self.calls('send'))
+        self.assertEqual(self.report_as(t,'ready_for_review')['state'],'ready_for_review');self.assertEqual(len(self.calls('send')),sent)   # a plain repeat: nothing new
+        self.assertEqual(self.report_as(t,'blocked')['state'],'blocked');sent=len(self.calls('send'))
+        r=self.report_as(t,'ready_for_review');self.assertEqual(r['state'],'ready_for_review');self.assertEqual(self.task(t['id'])['state'],'ready_for_review')
+        self.assertEqual(len(self.calls('send')),sent+1);self.assertIn('ready_for_review',self.calls('send')[-1][-1])
     def test_a_kept_reviewer_that_cannot_be_reached_is_replaced(self):
         self.env['REVIEWER_KEEP_ROUNDS']='3';t=self.launch(self.add());self.change(t);self.report_as(t,'ready_for_review');self.term(t['terminal'],status='idle')
         self.call('feature',cmd='review-ok');self.call('feature',cmd='review');self.write_review(t,'CHANGES REQUESTED');self.term('fixture-review-feature',status='idle')

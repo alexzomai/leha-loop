@@ -19,7 +19,7 @@
 - Validate on the server too; the check in the browser is for comfort, not for safety.
 
 ## Reviewer
-- Run the app and open the changed screens at a phone width and a desktop width: a diff does not show overflow or overlap.
+- When the change touches what a user sees, run the app and open the changed screens in a browser at a phone width and a desktop width: a diff does not show overflow or overlap. If you cannot, say so first in `Coverage`.
 - User text rendered as HTML, URLs built from input, tokens in localStorage or in the URL: look for XSS and leaks.
 - Access rules must hold on the server: try the request without the guard the UI adds.
 - Missing states (loading, empty, error) and a broken keyboard path are defects when the task touches that screen.

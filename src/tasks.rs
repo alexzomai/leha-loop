@@ -536,7 +536,10 @@ impl<'a> Reg<'a> {
             }
             let size = if head.is_empty() { Value::Null } else { self.size(&snapshot)? };
             let digest: String = Sha256::digest(format!("{id}\0{state}\0{head}\0{body}").as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
-            if data["outbox"].get(&digest).is_none() {
+            // The same report again only retries its delivery while it is the task's latest one. After
+            // another report (blocked, then ready again with the same words) it is a new report.
+            let latest = text(&snapshot, "report").ends_with(&format!("{digest}.md"));
+            if data["outbox"].get(&digest).is_none() || !latest {
                 let report = self.ctx.task_home.join("reports").join(&id).join(format!("{digest}.md"));
                 atomic_write(&report, body.as_bytes())?;
                 let task = &mut data["tasks"][id.as_str()];
