@@ -553,6 +553,13 @@ impl<'a> Reg<'a> {
                         note += &format!(" — OVER MAX_SLICE_LINES={limit} by {}%. A warning, not a gate: a small overshoot of finished work is fine; if more is still to be written, it goes into another slice instead of growing this branch", (lines - limit) * 100 / limit);
                     }
                 }
+                if state == "ready_for_review" {
+                    // The moment the Boss decides on another round: it sees the earlier ones as a set.
+                    let rounds = cmds::rounds_note(self.ctx, &text(task, "branch"));
+                    if !rounds.is_empty() {
+                        note += &format!("\n{rounds}");
+                    }
+                }
                 if state == "approved" {
                     task["approved_sha"] = json!(head);
                 }

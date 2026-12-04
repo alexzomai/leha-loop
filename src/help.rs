@@ -76,6 +76,8 @@ Durable task registry. Output is JSON. <ID> is T0001…, or a branch name (its n
   report    Worker, from its own terminal. States: progress, ready_for_review, question, blocked, failed,
             approved, changes_requested. ready/approved need a clean checkout and changes only inside --owns;
             approved also needs an APPROVED verdict for HEAD. Saves the report, notifies the Boss, returns the size.
+            After a review round the Boss's copy of a ready report also lists the earlier verdicts
+            (`Review rounds so far`), for it to read as a set before it allows another round.
   accept    Boss, after the merger said MERGED. Verifies the approved SHA is really in the task's base,
             marks it merged and starts queued tasks that depended on it.
   recover   Boss. Read-only plan against live terminals; --apply reconciles metadata, launches nothing.
@@ -110,7 +112,8 @@ The note goes to the worker and into the prompt of this and every later reviewer
 to pin how the task is to be read (\"an empty description is allowed\").
 --babysit then waits for the worker's review turn like `lf babysit <worker>` (exit codes 0/1/2/4):
 run it in the background instead of a separate babysit.
-Exit code 3: this would exceed MAX_REVIEW_ROUNDS. Tell the user what keeps failing; --force only after they agree.",
+Exit code 3: this would exceed MAX_REVIEW_ROUNDS; the earlier verdicts are printed. Tell the user what keeps
+failing and what will be different in this round; --force only after they agree.",
         "review" => "lf review [branch]
 Worker, in its own worktree (the branch defaults to the worktree's). Starts a new reviewer in a pane
 to the right, as a native child of the worker, replacing the previous reviewer of the branch.
@@ -121,7 +124,9 @@ The reviewer is REVIEWER_CMD, any agent program. What the tool appends depends o
   claude  [--model <model>] <prompt> --add-dir <reviews>
   other   <prompt>
 A command that contains {prompt} gets nothing appended; {model} and {reviews} are filled in too.
-Report: <reviews>/review-<branch>.md. Next: `lf wait-review` in the background.",
+Report: <reviews>/review-<branch>.md; earlier rounds are kept as review-<branch>.<sha>.md. From the second
+round on the reviewer gets those reports and the diff since the last reviewed commit: it checks the fixes
+first, then the whole branch. Next: `lf wait-review` in the background.",
         "wait-review" => "lf wait-review [branch]
 Worker, in the background after `review`. Waits for the report's verdict line for the reviewed HEAD
 (not for the reviewer's status), up to 90 minutes.

@@ -190,8 +190,12 @@ fn reviewer_model(ctx: &Ctx) -> String {
 /// Last verdict in a branch's review report: ("APPROVED" | "CHANGES", sha).
 /// Verdict line: "<branch>@<sha>: APPROVED — …" or "<branch>@<sha>: CHANGES REQUESTED — …"
 fn report_verdict(ctx: &Ctx, branch: &str) -> Option<(String, String)> {
-    let body = std::fs::read_to_string(ctx.report_file(branch)).ok()?;
-    let line = body.lines().rfind(|l| !l.trim().is_empty())?.trim_start_matches(|c: char| c.is_whitespace() || c == '`' || c == '*');
+    verdict_in(&ctx.report_file(branch), branch).map(|(v, sha, _)| (v, sha))
+}
+/// The verdict of one review report: APPROVED or CHANGES, the reviewed SHA, and the verdict line.
+fn verdict_in(report: &Path, branch: &str) -> Option<(String, String, String)> {
+    let body = std::fs::read_to_string(report).ok()?;
+    let line = body.lines().rfind(|l| !l.trim().is_empty())?.trim_matches(|c: char| c.is_whitespace() || c == '`' || c == '*');
     let rest = line.strip_prefix(&format!("{branch}@"))?;
     let v = if rest.contains(": APPROVED") {
         "APPROVED"
@@ -200,7 +204,62 @@ fn report_verdict(ctx: &Ctx, branch: &str) -> Option<(String, String)> {
     } else {
         return None;
     };
-    Some((v.to_string(), rest.split(':').next().unwrap_or("").to_string()))
+    Some((v.to_string(), rest.split(':').next().unwrap_or("").to_string(), line.to_string()))
+}
+
+/// One finished review round of a branch.
+pub struct Round {
+    pub number: i64,
+    pub report: PathBuf,
+    pub sha: String,
+    pub line: String,
+}
+/// The review rounds this branch has had, oldest first. A round's report is kept under the SHA it
+/// reviewed (`review-<branch>.<sha>.md`); the newest is `review-<branch>.md` until the next review.
+/// Reports without a verdict are not rounds, and reports of an earlier branch of the same name are
+/// left out by the recorded number of rounds.
+pub fn review_rounds(ctx: &Ctx, b: &str) -> Vec<Round> {
+    let done = sget(ctx, b, "rounds").parse::<usize>().unwrap_or(0);
+    let (current, kept) = (format!("review-{b}.md"), format!("review-{b}."));
+    let mut found: Vec<(std::time::SystemTime, PathBuf, String, String)> = std::fs::read_dir(&ctx.reviews)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| {
+            let name = e.file_name().to_string_lossy().to_string();
+            let tag = name.strip_prefix(&kept).and_then(|n| n.strip_suffix(".md")).unwrap_or("");
+            name == current || (!tag.is_empty() && tag.chars().all(|c| c.is_ascii_hexdigit()))
+        })
+        .filter_map(|e| {
+            let (_, sha, line) = verdict_in(&e.path(), b)?;
+            Some((e.metadata().and_then(|m| m.modified()).ok()?, e.path(), sha, line))
+        })
+        .collect();
+    found.sort_by_key(|f| f.0);
+    let skip = found.len().saturating_sub(done);
+    let first = (done - (found.len() - skip)) as i64 + 1;
+    found.into_iter().skip(skip).enumerate().map(|(i, (_, report, sha, line))| Round { number: first + i as i64, report, sha, line }).collect()
+}
+/// What the Boss reads before it allows another review: the earlier verdicts as one set.
+pub fn rounds_note(ctx: &Ctx, b: &str) -> String {
+    let rounds = review_rounds(ctx, b);
+    let asked = rounds.iter().filter(|r| r.line.contains(": CHANGES REQUESTED")).count();
+    if rounds.is_empty() || asked == 0 {
+        return String::new();
+    }
+    let mut note = format!("Review rounds so far: {}, {asked} asked for changes:", rounds.len());
+    for r in &rounds {
+        note += &format!("\n  round {}: {}", r.number, r.line);
+    }
+    let last = rounds.last().unwrap();
+    let pattern = std::fs::read_to_string(&last.report).unwrap_or_default();
+    if let Some(p) = pattern.lines().map(|l| l.trim_matches(|c: char| c.is_whitespace() || c == '*' || c == '`' || c == '-')).find(|l| l.starts_with("Pattern:")) {
+        note += &format!("\n  the last reviewer: {p}");
+    }
+    if asked >= 2 {
+        note += &format!("\nBefore you allow round {}: read these as a set. Findings of one kind round after round, or findings caused by the fixes of the round before, mean the approach is wrong and another round will only find the next one. Then do not allow the review: settle with the worker what covers the whole kind (`lf playbook`, feature cycle step 7).", last.number + 1);
+    }
+    note
 }
 fn nonblank_tail(screen: &str, n: usize) -> Vec<&str> {
     let lines: Vec<&str> = screen.lines().filter(|l| !l.trim().is_empty()).collect();
@@ -465,7 +524,8 @@ pub fn review_ok(ctx: &Ctx, a: &[String]) -> Res<i32> {
     }
     let rounds = next_round(ctx, b);
     if rounds > ctx.max_review_rounds && !force {
-        return Err(die(3, format!("{b}: this would be review round {rounds} (limit {}). Tell the user what keeps failing; after they agree, run with --force.", ctx.max_review_rounds)));
+        let history = Some(rounds_note(ctx, b)).filter(|h| !h.is_empty()).map(|h| format!("\n{h}")).unwrap_or_default();
+        return Err(die(3, format!("{b}: this would be review round {rounds} (limit {}). Tell the user what keeps failing and what will be different in this round; after they agree, run with --force.{history}", ctx.max_review_rounds)));
     }
     let head = short(ctx, b);
     // The note settles how the task is to be read, so it is kept for this and every later review of the
@@ -560,6 +620,24 @@ pub fn review(ctx: &Ctx, a: &[String]) -> Res<i32> {
         // One slice of a feature: judged against its own brief only.
         let brief = Some(sget(ctx, b, "task")).filter(|s| !s.is_empty()).unwrap_or_else(|| "not recorded".into());
         task = format!("{}\n\n{task}", render(ctx, "slice-review.md", &[("FEATURE", &base), ("BRANCH", b), ("BRIEF", &brief)])?);
+    }
+    // A new reviewer each round, with what the earlier ones found: it checks the fixes first.
+    let earlier = review_rounds(ctx, b);
+    if let Some(last) = earlier.last() {
+        let list: Vec<String> = earlier.iter().map(|r| format!("- round {}: {} — {}", r.number, show(&r.report), r.line)).collect();
+        let since = if git_ok(&ctx.repo, &["cat-file", "-e", &format!("{}^{{commit}}", last.sha)]) && !same_commit(&ctx.repo, &last.sha, &head) {
+            format!("The last reviewed commit was {}: `git diff {}..{head}` is what the worker changed since.", last.sha, last.sha)
+        } else {
+            "The branch did not move since the last review.".to_string()
+        };
+        task += &format!(
+            "\n\nThis is review round {rounds} of this branch. Earlier reports, oldest first:\n{}\n{since} Work in this order:\n\
+1. Read the earlier reports. For each finding of the last one, check that it is fixed, and fixed in every place the same mistake can be, not only in the reported example.\n\
+2. Review the fixes themselves as new code. A fix is where the next defect comes from: a new lock, state, cache or normalisation changes paths its author did not look at.\n\
+3. Then review the whole branch by your rules as a fresh reader. Do not raise again what an earlier round settled or a Boss's note decided.\n\
+If a finding of this round is of the same kind as an earlier round's, or is caused by an earlier fix, write one line `Pattern: <what keeps recurring and why>` right above the verdict line. The Boss reads it to change the approach instead of allowing one more round.",
+            list.join("\n")
+        );
     }
     let notes = sget(ctx, b, "review_notes");
     if !notes.is_empty() {

@@ -662,6 +662,43 @@ class TaskTests(unittest.TestCase):
         p=subprocess.Popen([BIN,'status'],cwd=self.repo,env=self.env,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
         p.stdout.readline();p.stdout.close();err=p.stderr.read().decode();p.wait(timeout=30)   # what `lf status | head -1` does
         self.assertNotIn('panicked',err);self.assertNotIn('Broken pipe',err)
+    def test_later_reviewers_get_the_earlier_rounds_and_the_boss_gets_them_as_a_set(self):
+        def boss_got():return [c[2] for c in self.calls('send') if c[1]=='boss'][-1]
+        def round_(body):
+            self.change(t,body=body);self.report_as(t,'ready_for_review');self.term(t['terminal'],status='idle');got=boss_got()
+            self.call('feature',cmd='review-ok');self.call('feature',cmd='review');prompt=self.calls('run')[-1][-1]
+            head=self.git('rev-parse','HEAD',where=t['worktree'])
+            (self.local/'reviews/review-feature.md').write_text('findings\nfeature@'+head+': CHANGES REQUESTED — misses the '+body.strip()+' path\n')
+            return got,prompt,head
+        t=self.launch(self.add())
+        got,first,sha1=round_('create\n');self.assertNotIn('Review rounds so far',got);self.assertNotIn('review round',first);self.assertNotIn('Earlier reports',first)
+        got,second,sha2=round_('delete\n')
+        self.assertIn('Review rounds so far: 1, 1 asked for changes:\n  round 1: feature@'+sha1+': CHANGES REQUESTED — misses the create path',got);self.assertNotIn('Before you allow',got)
+        kept=self.local/'reviews'/('review-feature.'+sha1+'.md');self.assertTrue(kept.exists())
+        self.assertIn('This is review round 2 of this branch.',second);self.assertIn('- round 1: '+str(kept)+' — feature@'+sha1+': CHANGES REQUESTED — misses the create path',second)
+        self.assertIn('`git diff '+sha1+'..'+sha2[:7]+'` is what the worker changed since',second);self.assertIn('Review the fixes themselves as new code',second);self.assertIn('`Pattern: ',second)
+        # The third report shows both rounds, the reviewer's own Pattern line, and the question to answer first.
+        (self.local/'reviews/review-feature.md').write_text('findings\n**Pattern: every round finds one more lifecycle path without cleanup**\n\nfeature@'+sha2+': CHANGES REQUESTED — misses the delete path\n')
+        got,third,sha3=round_('disable\n')
+        self.assertIn('Review rounds so far: 2, 2 asked for changes:',got);self.assertIn('  round 2: feature@'+sha2+': CHANGES REQUESTED — misses the delete path',got)
+        self.assertIn('  the last reviewer: Pattern: every round finds one more lifecycle path without cleanup',got);self.assertIn('Before you allow round 3: read these as a set.',got)
+        self.assertIn('This is review round 3',third);self.assertIn('- round 2: ',third);self.assertIn('`git diff '+sha2+'..'+sha3[:7]+'`',third)
+        # At the limit the refusal carries the same set, so the Boss's message to the user can name the pattern.
+        self.change(t,body='again\n');self.report_as(t,'ready_for_review');self.term(t['terminal'],status='idle')
+        r=self.call('feature',cmd='review-ok',ok=False,env={'MAX_REVIEW_ROUNDS':'3'});self.assertEqual(r.returncode,3)
+        self.assertIn('this would be review round 4 (limit 3)',r.stderr);self.assertIn('what will be different',r.stderr);self.assertIn('Review rounds so far: 3, 3 asked for changes:',r.stderr);self.assertIn('  round 3: feature@'+sha3,r.stderr)
+        self.assertEqual(self.call('--force','feature',cmd='review-ok',env={'MAX_REVIEW_ROUNDS':'3'}).returncode,0)
+    def test_reviews_of_an_earlier_branch_with_the_same_name_are_not_this_branchs_rounds(self):
+        (self.local/'reviews').mkdir(parents=True,exist_ok=True);(self.local/'reviews/review-feature.abc1234.md').write_text('feature@abc1234: CHANGES REQUESTED — an old life of this name\n')
+        t=self.launch(self.add());self.change(t);self.report_as(t,'ready_for_review');self.term(t['terminal'],status='idle')
+        self.assertNotIn('Review rounds so far',[c[2] for c in self.calls('send') if c[1]=='boss'][-1])
+        self.call('feature',cmd='review-ok');self.call('feature',cmd='review');self.assertNotIn('Earlier reports',self.calls('run')[-1][-1])
+    def test_roles_ask_for_a_complete_review_and_for_fixing_the_kind_of_mistake(self):
+        t=self.launch(self.add());worker=self.calls('run')[-1][-1]
+        self.assertIn('fix the kind, not the example',worker);self.assertIn('do not patch once more',worker)
+        self.change(t);self.report_as(t,'ready_for_review');self.term(t['terminal'],status='idle');self.call('feature',cmd='review-ok');self.call('feature',cmd='review')
+        reviewer=self.calls('run')[-1][-1];self.assertIn('Be complete: this review should be the last one',reviewer);self.assertIn('a `Coverage` section',reviewer)
+        boss=self.call('boss',cmd='playbook').stdout;self.assertIn('Read the rounds as a set',boss);self.assertIn('what will be different in the next round',boss)
     def test_boss_note_reaches_this_and_every_later_reviewer(self):
         t=self.launch(self.add());self.change(t);self.report_as(t,'ready_for_review');self.term(t['terminal'],status='idle')
         self.call('feature','An empty description is allowed.',cmd='review-ok');self.assertTrue(any('Boss: An empty description is allowed.' in c[2] for c in self.calls('send')))
